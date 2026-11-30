@@ -1,28 +1,31 @@
 #pragma once
 
-#include "types.h"
 #include <stdarg.h>
 #include <string.h>
 
-// Forward declare arena to avoid circular include (see core/logger.h:5 pattern).
-// string.h does NOT include arena.h; arena-dependent functions are declared
-// with opaque mem_arena* and defined in string.c which includes both.
+#include "types.h"
+
+// Forward declare arena to avoid circular include (see core/logger.h:5
+// pattern). string.h does NOT include arena.h; arena-dependent functions are
+// declared with opaque mem_arena* and defined in string.c which includes both.
 typedef struct MemArena MemArena;
 
 #define STR8_FMT(str8) (int)(str8).size, (str8).data
-#define STR8_LIT(str) (String8){(u8 *)(str), (sizeof((str)) - 1)}
+#define STR8_LIT(str) \
+  (String8) { (u8*)(str), (sizeof((str)) - 1) }
 
-#define STR8(cstr) (String8){(u8 *)(cstr), (u64)strlen(cstr)}
+#define STR8(cstr) \
+  (String8) { (u8*)(cstr), (u64)strlen(cstr) }
 
-#define STR8_CSTR(cstr) (String8){(u8 *)(cstr), (cstr) ? strlen(cstr) : 0}
+#define STR8_CSTR(cstr) (String8){(u8*)(cstr), (cstr) ? strlen(cstr) : 0}
 
-static inline String8 str8_substr(String8 *str, u64 start, u64 end) {
+static inline String8 str8_substr(String8* str, u64 start, u64 end) {
   end = MIN(end, str->size);
   start = MIN(start, end);
   return (String8){.data = str->data + start, .size = end - start};
 }
 
-static inline void str8_cut_left(String8 *str, u64 amount) {
+static inline void str8_cut_left(String8* str, u64 amount) {
   if (str->size < amount) {
     return;
   }
@@ -30,14 +33,14 @@ static inline void str8_cut_left(String8 *str, u64 amount) {
   str->size -= amount;
 }
 
-static inline void str8_cut_right(String8 *str, u64 amount) {
+static inline void str8_cut_right(String8* str, u64 amount) {
   if (str->size < amount) {
     return;
   }
   str->size -= amount;
 }
 
-static inline void str8_trim(String8 *str) {
+static inline void str8_trim(String8* str) {
   while (0 < str->size && str->data[0] == ' ') {
     str8_cut_left(str, 1);
   }
@@ -46,7 +49,7 @@ static inline void str8_trim(String8 *str) {
   }
 }
 
-static inline String8 str8_slice_at(String8 *str, char c) {
+static inline String8 str8_slice_at(String8* str, char c) {
   String8 result = {0};
   for (u64 i = 0; i < str->size; ++i) {
     if (str->data[i] == (u8)c) {
@@ -107,7 +110,7 @@ static inline u64 str8_to_u64(String8 s) {
   return val;
 }
 
-static inline i32 str8_len(u8 *s) {
+static inline i32 str8_len(u8* s) {
   if (!s) {
     return 0;
   }
@@ -139,7 +142,7 @@ static inline String8 str8_find_header(String8 headers, String8 name) {
   return (String8){0};
 }
 
-static inline b8 str8_is_empty(String8 *s) {
+static inline b8 str8_is_empty(String8* s) {
   if (!s) {
     return FALSE;
   }
@@ -151,13 +154,14 @@ static inline b8 str8_is_empty(String8 *s) {
 
 // Arena-dependent helpers — forward-declared here, defined in string.c
 // (string.c includes arena.h to get arena_push). No circular include.
-String8 str8_append(MemArena *arena, String8 a, String8 b);
-const char* str8_to_cstr(MemArena *arena, String8 a);
-String8 str8_copy(MemArena *arena, String8 s);
-String8 cstr_to_str8(MemArena *arena, const char*);
-String8 str8_pushfv(MemArena *arena, char const *fmt, va_list ap) T_PRINTF(2, 0);
-String8 str8_pushf(MemArena *arena, char const *fmt, ...) T_PRINTF(2, 3);
+String8 str8_append(MemArena* arena, String8 a, String8 b);
+const char* str8_to_cstr(MemArena* arena, String8 a);
+String8 str8_copy(MemArena* arena, String8 s);
+String8 cstr_to_str8(MemArena* arena, const char*);
+String8 str8_pushfv(MemArena* arena, char const* fmt, va_list ap)
+    T_PRINTF(2, 0);
+String8 str8_pushf(MemArena* arena, char const* fmt, ...) T_PRINTF(2, 3);
 
 // Debug helper that needs both String8 and arena — also defined in string.c
-void arena_print_mem(String8 name, MemArena *arena);
+void arena_print_mem(String8 name, MemArena* arena);
 #define ARENA_MEM_PRINT(x) arena_print_mem(STR8_LIT(#x), x)

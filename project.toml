@@ -1,0 +1,7 @@
+[libssh]
+repo = "https://git.libssh.org/projects/libssh.git/"
+tag = "libssh-0.12.2"
+
+[json-c]
+repo = "https://github.com/json-c/json-c.git"
+tag = "json-c-0.19-20260627"

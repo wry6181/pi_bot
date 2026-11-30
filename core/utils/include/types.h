@@ -19,7 +19,7 @@ typedef i8 b8;
 typedef atomic_uint au32;
 
 typedef struct {
-  u8 *data;
+  u8* data;
   u64 size;
 } String8;
 
@@ -64,21 +64,23 @@ typedef struct {
     *(flags_addr) ^= _mask;                         \
   } while (0)
 
-#define BIT_FLAG_ANY(flags, ...) ({               \
-  u32 _bits[] = {__VA_ARGS__};                    \
-  u32 _mask = 0;                                  \
-  for (int i = 0; i < NUM_ARGS(__VA_ARGS__); ++i) \
-    _mask |= _bits[i];                            \
-  (flags) & _mask;                                \
-})
+#define BIT_FLAG_ANY(flags, ...)                    \
+  ({                                                \
+    u32 _bits[] = {__VA_ARGS__};                    \
+    u32 _mask = 0;                                  \
+    for (int i = 0; i < NUM_ARGS(__VA_ARGS__); ++i) \
+      _mask |= _bits[i];                            \
+    (flags) & _mask;                                \
+  })
 
-#define BIT_FLAG_ALL(flags, ...) ({               \
-  u32 _bits[] = {__VA_ARGS__};                    \
-  u32 _mask = 0;                                  \
-  for (int i = 0; i < NUM_ARGS(__VA_ARGS__); ++i) \
-    _mask |= _bits[i];                            \
-  ((flags) & _mask) == _mask;                     \
-})
+#define BIT_FLAG_ALL(flags, ...)                    \
+  ({                                                \
+    u32 _bits[] = {__VA_ARGS__};                    \
+    u32 _mask = 0;                                  \
+    for (int i = 0; i < NUM_ARGS(__VA_ARGS__); ++i) \
+      _mask |= _bits[i];                            \
+    ((flags) & _mask) == _mask;                     \
+  })
 
 #define BIT_FLAG_EXACT(flags, mask) (((flags) & (mask)) == (mask))
 
@@ -152,7 +154,8 @@ STATIC_ASSERT(sizeof(f64) == 8, "Expected f64 to be 8 bytes.");
 #endif
 
 #if defined(__GNUC__) || defined(__clang__)
-#  define T_PRINTF(fmt_index, args_index) __attribute__((format(printf, fmt_index, args_index)))
+#  define T_PRINTF(fmt_index, args_index) \
+    __attribute__((format(printf, fmt_index, args_index)))
 #else
 #  define T_PRINTF(fmt_index, args_index)
 #endif

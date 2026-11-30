@@ -1,12 +1,29 @@
 CC      ?= gcc
 
-PKGS    := libcurl json-c
-CFLAGS  := -std=c11 -Wall -Wextra -pthread $(shell pkg-config --cflags $(PKGS))
-LDLIBS  := $(shell pkg-config --libs $(PKGS)) -pthread -lutil
+PKGS    := libcurl
+
+JSONC_DIR  := 3th_party/json-c
+LIBSSH_DIR := 3th_party/libssh
+
+ifneq ($(wildcard $(JSONC_DIR)/lib/libjson-c.a),)
+JSONC_CFLAGS := -I$(JSONC_DIR)/include
+JSONC_LIBS   := $(JSONC_DIR)/lib/libjson-c.a -lm
+else
+JSONC_CFLAGS := $(shell pkg-config --cflags json-c)
+JSONC_LIBS   := $(shell pkg-config --libs json-c)
+endif
+
+CFLAGS  := -std=c11 -Wall -Wextra -pthread -I. -iquote core/utils/include -iquote core/ssh/include -iquote core/connection/include $(shell pkg-config --cflags $(PKGS)) $(JSONC_CFLAGS)
+LDLIBS  := $(shell pkg-config --libs $(PKGS)) $(JSONC_LIBS) -pthread -lutil
+
+ifneq ($(wildcard $(LIBSSH_DIR)/lib/libssh.a),)
+CFLAGS += -I$(LIBSSH_DIR)/include
+LDLIBS += $(LIBSSH_DIR)/lib/libssh.a $(shell pkg-config --libs openssl 2>/dev/null || echo -lcrypto)
+endif
 
 TARGET  := telegram-bot
-SRC     := src/main.c src/arena.c src/string.c src/ssh.c src/wake.c
-HDRS    := $(wildcard src/*.h)
+SRC     := server/main.c core/ssh/src/ssh.c core/ssh/src/ssh_client.c core/connection/src/wake.c core/utils/src/arena.c core/utils/src/string.c platform/platform_linux.c platform/platform_mac.c platform/terminal.c
+HDRS    := $(wildcard core/*/include/*.h platform/*.h server/*.h)
 
 BUILD       := build
 DEBUG_DIR   := $(BUILD)/debug
@@ -20,7 +37,7 @@ RELEASE_FLAGS := -O2 -DNDEBUG
 INSTALL := /usr/local/bin/$(TARGET)
 SERVICE := telegram-bot.service
 
-.PHONY: all debug release restart clean
+.PHONY: all debug release restart clean deps clean-deps
 
 all: debug
 
@@ -52,6 +69,12 @@ restart:
 	else \
 		echo "$(SERVICE) not found"; \
 	fi
+
+deps:
+	./3th_party/fetch.sh
+
+clean-deps:
+	rm -rf $(LIBSSH_DIR) $(JSONC_DIR)
 
 clean:
 	rm -rf $(BUILD) $(TARGET)

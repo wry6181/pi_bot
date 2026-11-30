@@ -1,0 +1,7 @@
+-std=c11
+-I.
+-iquotecore/utils/include
+-iquotecore/ssh/include
+-iquotecore/connection/include
+-I3th_party/json-c/include
+-I3th_party/libssh/include
