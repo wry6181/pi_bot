@@ -12,6 +12,7 @@ bool ssh_client_verify_host(SshClient* client);
 bool ssh_client_auth_password(SshClient* client);
 
 bool ssh_client_run_shell(SshClient* client);
+bool ssh_client_run_command(SshClient* client);
 bool ssh_client_show_remote_processes(SshClient* client);
 
 const char* ssh_client_error(SshClient* client);

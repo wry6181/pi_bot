@@ -21,7 +21,7 @@ int main(void) {
     goto clean_up;
   }
 
-  if (!ssh_client_run_shell(client)) {
+  if (!ssh_client_run_command(client)) {
     fprintf(stderr, "Error show remote processess: %s\n", ssh_client_error(client));
     goto clean_up;
   }

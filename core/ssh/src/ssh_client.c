@@ -279,8 +279,8 @@ bool ssh_client_run_shell(SshClient* client) {
     in_channels[1] = NULL;
     FD_ZERO(&fds);
     FD_SET(0, &fds);
-    FD_SET(ssh_get_fd(session), &fds);
-    maxfd = ssh_get_fd(session) + 1;
+    maxfd = 1;
+
 
     ssh_select(in_channels, out_channels, maxfd, &fds, &timeout);
 
@@ -314,14 +314,59 @@ bool ssh_client_run_shell(SshClient* client) {
   }
 
   rc = SSH_OK;
+  ssh_channel_send_eof(channel);
 
 cleanup:
   platform_terminal_raw_disable();
-  ssh_channel_send_eof(channel);
+
   ssh_channel_close(channel);
   ssh_channel_free(channel);
 
   return rc;
+}
+
+bool ssh_client_run_command(SshClient* client) {
+    ssh_channel channel = NULL;
+    int rc;
+    int bytes_count = 0;
+
+    channel = ssh_channel_new(client->session);
+    if (channel == NULL) {
+        return false;
+    }
+
+    rc = ssh_channel_open_session(channel);
+    if (rc != SSH_OK) {
+        goto cleanup;
+    }
+
+    rc = ssh_channel_request_exec(channel, "ls");
+    if (rc != SSH_OK) {
+        goto cleanup;
+    }
+
+    u8 buffer[256];
+
+    while ((bytes_count = ssh_channel_read(channel, buffer, sizeof(buffer), 0)) > 0) {
+        if (fwrite(buffer, 1, bytes_count, stdout) != (size_t)bytes_count) {
+            rc = SSH_ERROR;
+            goto cleanup;
+        }
+    }
+
+    if (bytes_count < 0) {
+        rc = SSH_ERROR;
+        goto cleanup;
+    }
+
+    fflush(stdout);
+    rc = SSH_OK;
+
+cleanup:
+    ssh_channel_close(channel);
+    ssh_channel_free(channel);
+
+    return rc == SSH_OK;
 }
 
 bool ssh_client_show_remote_processes(SshClient* client) {
