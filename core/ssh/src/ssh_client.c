@@ -325,7 +325,7 @@ cleanup:
   return rc;
 }
 
-bool ssh_client_run_command(SshClient* client) {
+bool ssh_client_run_command(SshClient* client, const char* command) {
     ssh_channel channel = NULL;
     int rc;
     int bytes_count = 0;
@@ -340,7 +340,7 @@ bool ssh_client_run_command(SshClient* client) {
         goto cleanup;
     }
 
-    rc = ssh_channel_request_exec(channel, "ls");
+    rc = ssh_channel_request_exec(channel, command);
     if (rc != SSH_OK) {
         goto cleanup;
     }
