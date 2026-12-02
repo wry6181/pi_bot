@@ -22,8 +22,7 @@ int main(void) {
   }
 
   if (!ssh_client_run_shell(client)) {
-    fprintf(stderr, "Error show remote processess: %s\n",
-            ssh_client_error(client));
+    fprintf(stderr, "Error show remote processess: %s\n", ssh_client_error(client));
     goto clean_up;
   }
 

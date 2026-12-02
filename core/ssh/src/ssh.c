@@ -64,8 +64,7 @@ static void* reader_main(void* arg) {
       continue;
     }
 
-    ssize_t got =
-        read(session->master_fd, buffer + used, sizeof(buffer) - used);
+    ssize_t got = read(session->master_fd, buffer + used, sizeof(buffer) - used);
 
     if (got > 0) {
       used += (size_t)got;
@@ -125,17 +124,15 @@ pid_t ssh_command_start(const char* target, const char* command) {
     close(devnull);
   }
 
-  execlp("ssh", "ssh", "-o", "BatchMode=yes", "-o",
-         "StrictHostKeyChecking=accept-new", "-o",
-         "UserKnownHostsFile=" SSH_KNOWN_HOSTS, "-o", "IdentitiesOnly=yes",
-         "-i", SSH_KEY, target, command, (char*)NULL);
+  execlp("ssh", "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o",
+         "UserKnownHostsFile=" SSH_KNOWN_HOSTS, "-o", "IdentitiesOnly=yes", "-i", SSH_KEY, target,
+         command, (char*)NULL);
 
   _exit(127);
 }
 
-bool ssh_session_start(SshSession* session, const char* target,
-                       SshOutputFn on_output, SshExitFn on_exit,
-                       void* userdata) {
+bool ssh_session_start(SshSession* session, const char* target, SshOutputFn on_output,
+                       SshExitFn on_exit, void* userdata) {
   pthread_mutex_lock(&session->lock);
 
   if (session->connected) {
@@ -153,10 +150,9 @@ bool ssh_session_start(SshSession* session, const char* target,
 
   if (pid == 0) {
     setenv("TERM", "xterm-256color", 1);
-    execlp("ssh", "ssh", "-tt", "-o", "BatchMode=yes", "-o",
-           "StrictHostKeyChecking=accept-new", "-o",
-           "UserKnownHostsFile=" SSH_KNOWN_HOSTS, "-o", "IdentitiesOnly=yes",
-           "-i", SSH_KEY, target, (char*)NULL);
+    execlp("ssh", "ssh", "-tt", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+           "-o", "UserKnownHostsFile=" SSH_KNOWN_HOSTS, "-o", "IdentitiesOnly=yes", "-i", SSH_KEY,
+           target, (char*)NULL);
     _exit(127);
   }
 

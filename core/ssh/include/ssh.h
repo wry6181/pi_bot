@@ -25,9 +25,8 @@ struct SshSession {
 
 void ssh_session_init(SshSession* session);
 pid_t ssh_command_start(const char* target, const char* command);
-bool ssh_session_start(SshSession* session, const char* target,
-                       SshOutputFn on_output, SshExitFn on_exit,
-                       void* userdata);
+bool ssh_session_start(SshSession* session, const char* target, SshOutputFn on_output,
+                       SshExitFn on_exit, void* userdata);
 void ssh_session_send(SshSession* session, const char* text);
 void ssh_session_stop(SshSession* session);
 bool ssh_session_connected(SshSession* session);

@@ -33,8 +33,7 @@ static int verify_knownhost(ssh_session session) {
     return -1;
   }
 
-  rc = ssh_get_publickey_hash(srv_pubkey, SSH_PUBLICKEY_HASH_SHA256, &hash,
-                              &hlen);
+  rc = ssh_get_publickey_hash(srv_pubkey, SSH_PUBLICKEY_HASH_SHA256, &hash, &hlen);
   ssh_key_free(srv_pubkey);
   if (rc < 0) {
     return -1;
@@ -200,8 +199,7 @@ void ssh_client_free(SshClient* client) {
   free(client);
 }
 
-bool ssh_client_connect(SshClient* client, const char* host,
-                        const char* user) {
+bool ssh_client_connect(SshClient* client, const char* host, const char* user) {
   int verbosity = SSH_LOG_PROTOCOL;
   int rc;
 
@@ -212,17 +210,14 @@ bool ssh_client_connect(SshClient* client, const char* host,
   rc = ssh_connect(client->session);
 
   if (rc != SSH_OK) {
-    fprintf(stderr, "Error connecting to localhost: %s\n",
-            ssh_get_error(client->session));
+    fprintf(stderr, "Error connecting to localhost: %s\n", ssh_get_error(client->session));
     return false;
   }
 
   return true;
 }
 
-bool ssh_client_verify_host(SshClient* client) {
-  return verify_knownhost(client->session) == 0;
-}
+bool ssh_client_verify_host(SshClient* client) { return verify_knownhost(client->session) == 0; }
 
 bool ssh_client_auth_password(SshClient* client) {
   char password[128] = {0};
@@ -236,19 +231,11 @@ bool ssh_client_auth_password(SshClient* client) {
   rc = ssh_userauth_password(client->session, NULL, password);
 
   if (rc != SSH_AUTH_SUCCESS) {
-    fprintf(stderr, "Error authenticating with password: %s\n",
-            ssh_get_error(client->session));
+    fprintf(stderr, "Error authenticating with password: %s\n", ssh_get_error(client->session));
     return false;
   }
 
   return true;
-}
-
-ssh_channel x11channel = NULL;
-
-ssh_channel x11_open_request_callback(ssh_session session, const char* shost, int sport, void* userdata) {
-  x11channel = ssh_channel_new(session);
-  return x11channel;
 }
 
 bool ssh_client_run_shell(SshClient* client) {
@@ -257,22 +244,10 @@ bool ssh_client_run_shell(SshClient* client) {
   char buffer[256];
   int nbytes, nwritten;
 
-  struct ssh_callbacks_struct cb =
-      {
-          .channel_open_request_x11_function = x11_open_request_callback,
-          .userdata = NULL};
-
-  ssh_callbacks_init(&cb);
-
   ssh_channel channel = shell_session(session);
 
   if (channel == NULL) {
     return false;
-  }
-
-  rc = ssh_set_callbacks(session, &cb);
-  if (rc != SSH_OK) {
-    goto cleanup;
   }
 
   rc = ssh_channel_request_pty(channel);
@@ -285,11 +260,6 @@ bool ssh_client_run_shell(SshClient* client) {
     goto cleanup;
   }
 
-  rc = ssh_channel_request_x11(channel, 0, NULL, NULL, 0);
-  if (rc != SSH_OK) {
-    goto cleanup;
-  }
-
   rc = ssh_channel_request_shell(channel);
   if (rc != SSH_OK) {
     goto cleanup;
@@ -298,83 +268,47 @@ bool ssh_client_run_shell(SshClient* client) {
   platform_terminal_raw_enable();
 
   while (ssh_channel_is_open(channel) && !ssh_channel_is_eof(channel)) {
-    struct timeval timeout = {
-        .tv_sec = 30,
-        .tv_usec = 0};
-
-    ssh_channel in_channels[2] = {
-        channel,
-        NULL};
-
-    ssh_channel out_channels[2] = {
-        NULL,
-        NULL};
-
+    struct timeval timeout;
+    ssh_channel in_channels[2], out_channels[2];
     fd_set fds;
+    int maxfd;
+
+    timeout.tv_sec = 30;
+    timeout.tv_usec = 0;
+    in_channels[0] = channel;
+    in_channels[1] = NULL;
     FD_ZERO(&fds);
+    FD_SET(0, &fds);
+    FD_SET(ssh_get_fd(session), &fds);
+    maxfd = ssh_get_fd(session) + 1;
 
-    FD_SET(STDIN_FILENO, &fds);
+    ssh_select(in_channels, out_channels, maxfd, &fds, &timeout);
 
-    int select_rc = ssh_select(
-        in_channels,
-        out_channels,
-        STDIN_FILENO + 1,
-        &fds,
-        &timeout);
-
-    if (select_rc == SSH_ERROR) {
-      goto cleanup;
-    }
-
-    if (select_rc == SSH_EINTR) {
-      continue;
-    }
-
-    // Remote -> Local
     if (out_channels[0] != NULL) {
-
-      nbytes = ssh_channel_read_nonblocking(
-          channel,
-          buffer,
-          sizeof(buffer),
-          0);
-
+      nbytes = ssh_channel_read(channel, buffer, sizeof(buffer), 0);
       if (nbytes < 0) {
+        rc = SSH_ERROR;
         goto cleanup;
       }
-
       if (nbytes > 0) {
-        if (write(STDOUT_FILENO, buffer, nbytes) < 0) {
+        nwritten = write(1, buffer, nbytes);
+        if (nwritten != nbytes)
+          goto cleanup;
+      }
+    }
+
+    if (FD_ISSET(0, &fds)) {
+      nbytes = read(0, buffer, sizeof(buffer));
+      if (nbytes < 0) {
+        rc = SSH_ERROR;
+        goto cleanup;
+      }
+      if (nbytes > 0) {
+        nwritten = ssh_channel_write(channel, buffer, nbytes);
+        if (nbytes != nwritten) {
+          rc = SSH_ERROR;
           goto cleanup;
         }
-      }
-    }
-
-    // Local -> Remote
-    if (FD_ISSET(STDIN_FILENO, &fds)) {
-
-      nbytes = read(STDIN_FILENO, buffer, sizeof(buffer));
-
-      if (nbytes < 0) {
-        if (errno == EINTR) {
-          continue;
-        }
-
-        goto cleanup;
-      }
-
-      if (nbytes == 0) {
-        ssh_channel_send_eof(channel);
-        break;
-      }
-
-      nwritten = ssh_channel_write(
-          channel,
-          buffer,
-          nbytes);
-
-      if (nwritten < 0) {
-        goto cleanup;
       }
     }
   }
@@ -387,7 +321,7 @@ cleanup:
   ssh_channel_close(channel);
   ssh_channel_free(channel);
 
-  return rc == SSH_OK;
+  return rc;
 }
 
 bool ssh_client_show_remote_processes(SshClient* client) {

@@ -66,8 +66,8 @@ static bool parse_mac(const char* text, unsigned char mac[6]) {
   return false;
 }
 
-static bool send_packet(const unsigned char packet[MAGIC_PACKET_SIZE],
-                        const char* broadcast, unsigned short port) {
+static bool send_packet(const unsigned char packet[MAGIC_PACKET_SIZE], const char* broadcast,
+                        unsigned short port) {
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
 
   if (fd < 0) {
@@ -87,8 +87,8 @@ static bool send_packet(const unsigned char packet[MAGIC_PACKET_SIZE],
     return false;
   }
 
-  ssize_t sent = sendto(fd, packet, MAGIC_PACKET_SIZE, 0,
-                        (struct sockaddr*)&address, sizeof(address));
+  ssize_t sent =
+      sendto(fd, packet, MAGIC_PACKET_SIZE, 0, (struct sockaddr*)&address, sizeof(address));
 
   close(fd);
   return sent == MAGIC_PACKET_SIZE;
@@ -145,10 +145,8 @@ bool tcp_reachable(const char* target, unsigned short port) {
 
   bool reachable = false;
 
-  for (struct addrinfo* entry = result; entry && !reachable;
-       entry = entry->ai_next) {
-    int fd = platform_socket(entry->ai_family, entry->ai_socktype,
-                             entry->ai_protocol);
+  for (struct addrinfo* entry = result; entry && !reachable; entry = entry->ai_next) {
+    int fd = platform_socket(entry->ai_family, entry->ai_socktype, entry->ai_protocol);
 
     if (fd < 0) {
       continue;
@@ -168,8 +166,7 @@ bool tcp_reachable(const char* target, unsigned short port) {
         int error = 0;
         socklen_t length = sizeof(error);
 
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 &&
-            error == 0) {
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0) {
           reachable = true;
         }
       }

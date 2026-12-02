@@ -7,9 +7,7 @@
 #  include <unistd.h>
 #  include <util.h>
 
-pid_t platform_forkpty(int* master_fd) {
-  return forkpty(master_fd, NULL, NULL, NULL);
-}
+pid_t platform_forkpty(int* master_fd) { return forkpty(master_fd, NULL, NULL, NULL); }
 
 int platform_socket(int domain, int type, int protocol) {
   int fd = socket(domain, type, protocol);
@@ -27,8 +25,7 @@ int platform_socket(int domain, int type, int protocol) {
 
   int descriptor_flags = fcntl(fd, F_GETFD, 0);
 
-  if (descriptor_flags < 0 ||
-      fcntl(fd, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0) {
+  if (descriptor_flags < 0 || fcntl(fd, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0) {
     close(fd);
     return -1;
   }

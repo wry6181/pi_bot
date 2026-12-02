@@ -15,7 +15,7 @@ BraceWrapping:
   BeforeCatch: false
   BeforeElse: false
 
-ColumnLimit: 0
+ColumnLimit: 100
 MaxEmptyLinesToKeep: 1
 KeepEmptyLinesAtEOF: false
 

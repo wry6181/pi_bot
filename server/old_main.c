@@ -55,8 +55,7 @@ static MemArena* scratch_get(void) {
   return scratch;
 }
 
-static size_t write_callback(char* ptr, size_t size, size_t nmemb,
-                             void* userdata) {
+static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdata) {
   Buffer* buffer = userdata;
   size_t bytes = size * nmemb;
 
@@ -77,8 +76,7 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb,
 
   return bytes;
 }
-static struct json_object* api_call(const char* method, const char* params,
-                                    int post) {
+static struct json_object* api_call(const char* method, const char* params, int post) {
   CURL* handle = curl_get();
   MemArena* arena = scratch_get();
 
@@ -88,8 +86,8 @@ static struct json_object* api_call(const char* method, const char* params,
 
   u64 save = ARENA_SAVE_POS(arena);
 
-  String8 url = str8_pushf(arena, "https://api.telegram.org/bot%s/%s%s", TOKEN,
-                           method, post ? "" : (params ? params : ""));
+  String8 url = str8_pushf(arena, "https://api.telegram.org/bot%s/%s%s", TOKEN, method,
+                           post ? "" : (params ? params : ""));
 
   if (!url.data) {
     ARENA_RESTORE(arena, save);
@@ -131,8 +129,7 @@ static struct json_object* api_call(const char* method, const char* params,
     return NULL;
   }
 
-  struct json_object* root =
-      json_tokener_parse(response.data ? response.data : "");
+  struct json_object* root = json_tokener_parse(response.data ? response.data : "");
 
   free(response.data);
 
@@ -143,8 +140,7 @@ static struct json_object* api_call(const char* method, const char* params,
 
   struct json_object* ok = NULL;
 
-  if (!json_object_object_get_ex(root, "ok", &ok) ||
-      !json_object_get_boolean(ok)) {
+  if (!json_object_object_get_ex(root, "ok", &ok) || !json_object_get_boolean(ok)) {
     struct json_object* description = NULL;
 
     if (json_object_object_get_ex(root, "description", &description)) {
@@ -185,8 +181,7 @@ static void send_message(long long chat_id, const char* message) {
     return;
   }
 
-  String8 params =
-      str8_pushf(arena, "chat_id=%s&text=%s", escaped_chat, escaped_text);
+  String8 params = str8_pushf(arena, "chat_id=%s&text=%s", escaped_chat, escaped_text);
 
   curl_free(escaped_chat);
   curl_free(escaped_text);
@@ -196,8 +191,7 @@ static void send_message(long long chat_id, const char* message) {
     return;
   }
 
-  struct json_object* response =
-      api_call("sendMessage", (const char*)params.data, 1);
+  struct json_object* response = api_call("sendMessage", (const char*)params.data, 1);
 
   if (response) {
     json_object_put(response);
@@ -213,8 +207,7 @@ static String8 format_local_time(MemArena* arena, const struct tm* local) {
     return (String8){0};
   }
 
-  size_t length =
-      strftime(buffer, TIME_TEXT_CAP, "Local time: %Y-%m-%d %H:%M:%S", local);
+  size_t length = strftime(buffer, TIME_TEXT_CAP, "Local time: %Y-%m-%d %H:%M:%S", local);
 
   if (length == 0) {
     return (String8){0};
@@ -235,8 +228,7 @@ static void thread_state_cleanup(void) {
   }
 }
 
-static String8 clean_terminal_output(MemArena* arena, const u8* data,
-                                     size_t length) {
+static String8 clean_terminal_output(MemArena* arena, const u8* data, size_t length) {
   u8* output = PUSH_ARRAY(arena, u8, length + 1);
 
   if (!output) {
@@ -350,8 +342,7 @@ static void* wake_connect_thread(void* arg) {
     if (!ssh_session_connected(&ssh)) {
       send_message(chat_id, "PC is up. Connecting over SSH...");
 
-      if (!ssh_session_start(&ssh, SSH_TARGET, ssh_on_output, ssh_on_exit,
-                             NULL)) {
+      if (!ssh_session_start(&ssh, SSH_TARGET, ssh_on_output, ssh_on_exit, NULL)) {
         send_message(chat_id, "Could not start the SSH session.");
       }
     }
@@ -372,12 +363,12 @@ static void* wake_connect_thread(void* arg) {
 
 static void* sleep_thread(void* arg) {
   long long chat_id = (long long)(intptr_t)arg;
-  pid_t pid = ssh_command_start(
-      SSH_TARGET,
-      "sid=$(loginctl list-sessions --no-legend | awk '$4==\"seat0\" {print "
-      "$1; exit}'); "
-      "[ -z \"$sid\" ] || loginctl lock-session \"$sid\" || exit 1; "
-      "sleep 2; sudo -n systemctl suspend");
+  pid_t pid =
+      ssh_command_start(SSH_TARGET,
+                        "sid=$(loginctl list-sessions --no-legend | awk '$4==\"seat0\" {print "
+                        "$1; exit}'); "
+                        "[ -z \"$sid\" ] || loginctl lock-session \"$sid\" || exit 1; "
+                        "sleep 2; sudo -n systemctl suspend");
 
   if (pid < 0) {
     send_message(chat_id, "Could not start the suspend command.");
@@ -410,8 +401,7 @@ static void* sleep_thread(void* arg) {
 
   kill(pid, SIGTERM);
   waitpid(pid, NULL, 0);
-  send_message(chat_id,
-               "Suspend command sent; the PC should be going to sleep.");
+  send_message(chat_id, "Suspend command sent; the PC should be going to sleep.");
   thread_state_cleanup();
   return NULL;
 }
@@ -419,8 +409,7 @@ static void* sleep_thread(void* arg) {
 static int command_is(const char* text, const char* command) {
   size_t n = strlen(command);
 
-  return strncmp(text, command, n) == 0 &&
-      (text[n] == '\0' || text[n] == '@' || text[n] == ' ');
+  return strncmp(text, command, n) == 0 && (text[n] == '\0' || text[n] == '@' || text[n] == ' ');
 }
 
 static void handle_message(struct json_object* message) {
@@ -533,8 +522,7 @@ static void handle_message(struct json_object* message) {
       ssh_chat_id = chat_id;
       send_message(chat_id, "Connecting to the PC...");
 
-      if (!ssh_session_start(&ssh, SSH_TARGET, ssh_on_output, ssh_on_exit,
-                             NULL)) {
+      if (!ssh_session_start(&ssh, SSH_TARGET, ssh_on_output, ssh_on_exit, NULL)) {
         send_message(chat_id, "Could not start the SSH session.");
       }
     } else {
@@ -542,20 +530,15 @@ static void handle_message(struct json_object* message) {
       ssh_chat_id = chat_id;
 
       if (!wake_on_lan(WAKE_MAC, WAKE_BROADCAST)) {
-        send_message(
-            chat_id,
-            "PC is unreachable and the wake packet could not be sent.");
+        send_message(chat_id, "PC is unreachable and the wake packet could not be sent.");
       } else {
         atomic_store(&wake_running, true);
 
         pthread_t thread;
 
-        if (pthread_create(&thread, NULL, wake_connect_thread,
-                           (void*)(intptr_t)chat_id) == 0) {
+        if (pthread_create(&thread, NULL, wake_connect_thread, (void*)(intptr_t)chat_id) == 0) {
           pthread_detach(thread);
-          send_message(
-              chat_id,
-              "PC looks asleep. Wake-on-LAN sent, retrying for ~60s...");
+          send_message(chat_id, "PC looks asleep. Wake-on-LAN sent, retrying for ~60s...");
         } else {
           atomic_store(&wake_running, false);
           send_message(chat_id, "Could not start the wake-up retry thread.");
@@ -575,8 +558,7 @@ static void handle_message(struct json_object* message) {
     if (tcp_reachable(SSH_TARGET, 22)) {
       send_message(chat_id, "PC is already reachable over SSH.");
     } else if (wake_on_lan(WAKE_MAC, WAKE_BROADCAST)) {
-      send_message(chat_id,
-                   "Wake-on-LAN packet sent. The PC should wake in ~20-30s.");
+      send_message(chat_id, "Wake-on-LAN packet sent. The PC should wake in ~20-30s.");
     } else {
       send_message(chat_id, "Could not send the Wake-on-LAN packet.");
     }
@@ -596,8 +578,7 @@ static void handle_message(struct json_object* message) {
 
       pthread_t thread;
 
-      if (pthread_create(&thread, NULL, sleep_thread,
-                         (void*)(intptr_t)chat_id) == 0) {
+      if (pthread_create(&thread, NULL, sleep_thread, (void*)(intptr_t)chat_id) == 0) {
         pthread_detach(thread);
       } else {
         send_message(chat_id, "Could not start the suspend thread.");
@@ -632,8 +613,7 @@ static int poll_updates(i64* offset) {
     return -1;
   }
 
-  struct json_object* root =
-      api_call("getUpdates", (const char*)params.data, 0);
+  struct json_object* root = api_call("getUpdates", (const char*)params.data, 0);
 
   ARENA_RESTORE(arena, save);
 
@@ -723,8 +703,7 @@ int main(void) {
   }
 
   // Remove any previous webhook so long polling works.
-  struct json_object* webhook =
-      api_call("deleteWebhook", "drop_pending_updates=false", 1);
+  struct json_object* webhook = api_call("deleteWebhook", "drop_pending_updates=false", 1);
 
   if (webhook) {
     json_object_put(webhook);

@@ -11,10 +11,10 @@
 typedef struct MemArena MemArena;
 
 #define STR8_FMT(str8) (int)(str8).size, (str8).data
-#define STR8_LIT(str) \
+#define STR8_LIT(str)                                                                              \
   (String8) { (u8*)(str), (sizeof((str)) - 1) }
 
-#define STR8(cstr) \
+#define STR8(cstr)                                                                                 \
   (String8) { (u8*)(cstr), (u64)strlen(cstr) }
 
 #define STR8_CSTR(cstr) (String8){(u8*)(cstr), (cstr) ? strlen(cstr) : 0}
@@ -123,8 +123,7 @@ static inline i32 str8_len(u8* s) {
 
 static inline String8 str8_find_header(String8 headers, String8 name) {
   for (u64 i = 0; i + name.size + 2 <= headers.size; i++) {
-    if (str8_eq_ic((String8){headers.data + i, name.size},
-                   (String8){name.data, name.size})) {
+    if (str8_eq_ic((String8){headers.data + i, name.size}, (String8){name.data, name.size})) {
       u64 j = i + name.size;
       while (j < headers.size && headers.data[j] == ' ')
         j++;
@@ -158,8 +157,7 @@ String8 str8_append(MemArena* arena, String8 a, String8 b);
 const char* str8_to_cstr(MemArena* arena, String8 a);
 String8 str8_copy(MemArena* arena, String8 s);
 String8 cstr_to_str8(MemArena* arena, const char*);
-String8 str8_pushfv(MemArena* arena, char const* fmt, va_list ap)
-    T_PRINTF(2, 0);
+String8 str8_pushfv(MemArena* arena, char const* fmt, va_list ap) T_PRINTF(2, 0);
 String8 str8_pushf(MemArena* arena, char const* fmt, ...) T_PRINTF(2, 3);
 
 // Debug helper that needs both String8 and arena — also defined in string.c

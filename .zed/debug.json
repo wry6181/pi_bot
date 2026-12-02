@@ -1,0 +1,30 @@
+[
+  {
+    "label": "Debug telegram-bot",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/build/debug/telegram-bot",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "terminal": "integrated",
+    "sourceLanguages": ["c"],
+    "build": {
+      "command": "make",
+      "args": ["debug"],
+      "cwd": "$ZED_WORKTREE_ROOT"
+    }
+  },
+  {
+    "label": "Debug telegram-bot (external terminal)",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/build/debug/telegram-bot",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "terminal": "external",
+    "sourceLanguages": ["c"],
+    "build": {
+      "command": "make",
+      "args": ["debug"],
+      "cwd": "$ZED_WORKTREE_ROOT"
+    }
+  }
+]

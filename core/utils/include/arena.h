@@ -24,8 +24,7 @@ struct MemArena {
 #define PUSH_STRUCT(arena, T) (T*)arena_push((arena), sizeof(T), false)
 #define PUSH_STRUCT_ZERO(arena, T) (T*)arena_push((arena), sizeof(T), true)
 #define PUSH_ARRAY(arena, T, n) (T*)arena_push((arena), sizeof(T) * n, false)
-#define PUSH_ARRAY_ZERO(arena, T, n) \
-  (T*)arena_push((arena), sizeof(T) * n, true)
+#define PUSH_ARRAY_ZERO(arena, T, n) (T*)arena_push((arena), sizeof(T) * n, true)
 
 #define ARENA_SAVE_POS(arena) ((arena)->pos)
 #define ARENA_RESTORE(arena, pos) arena_pop_to((arena), (pos), false)
