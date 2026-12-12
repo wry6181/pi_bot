@@ -7,16 +7,27 @@
 #include "arena.h"
 #include "types.h"
 
-String8 str8_append(MemArena* arena, String8 a, String8 b) {
-  String8 out = {0};
-  out.size = a.size + b.size;
-  out.data = (u8*)arena_push(arena, out.size, false);
-  if (!out.data) {
+String8 str8_append(MemArena *arena, String8 a, String8 b) {
+    if (!arena || a.size > UINT64_MAX - b.size) {
+        return (String8){0};
+    }
+    String8 out = {
+        .size = a.size + b.size,
+    };
+    if (out.size == 0) {
+        return out;
+    }
+    out.data = arena_push(arena, out.size, false);
+    if (!out.data) {
+        return (String8){0};
+    }
+    if (a.size > 0) {
+        memcpy(out.data, a.data, a.size);
+    }
+    if (b.size > 0) {
+        memcpy(out.data + a.size, b.data, b.size);
+    }
     return out;
-  }
-  memcpy(out.data, a.data, a.size);
-  memcpy(out.data + a.size, b.data, b.size);
-  return out;
 }
 
 const char* str8_to_cstr(MemArena* arena, String8 a) {

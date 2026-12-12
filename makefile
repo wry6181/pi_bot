@@ -13,7 +13,7 @@ JSONC_CFLAGS := $(shell pkg-config --cflags json-c)
 JSONC_LIBS   := $(shell pkg-config --libs json-c)
 endif
 
-CFLAGS  := -std=c11 -Wall -Wextra -pthread -I. -iquote core/utils/include -iquote core/ssh/include -iquote core/connection/include $(shell pkg-config --cflags $(PKGS)) $(JSONC_CFLAGS)
+CFLAGS  := -std=c11 -Wall -Wextra -pthread -I. -iquote core/utils/include -iquote core/ssh/include -iquote core/connection/include -iquote core/telegram/include $(shell pkg-config --cflags $(PKGS)) $(JSONC_CFLAGS)
 LDLIBS  := $(shell pkg-config --libs $(PKGS)) $(JSONC_LIBS) -pthread -lutil
 
 ifneq ($(wildcard $(LIBSSH_DIR)/lib/libssh.a),)
@@ -22,7 +22,7 @@ LDLIBS += $(LIBSSH_DIR)/lib/libssh.a $(shell pkg-config --libs openssl 2>/dev/nu
 endif
 
 TARGET  := telegram-bot
-SRC     := server/main.c core/ssh/src/ssh.c core/ssh/src/ssh_client.c core/connection/src/wake.c core/utils/src/arena.c core/utils/src/string.c platform/platform_linux.c platform/platform_mac.c platform/terminal.c
+SRC     := server/main.c core/ssh/src/ssh.c core/ssh/src/ssh_client.c core/connection/src/wake.c core/telegram/src/bot.c core/utils/src/arena.c core/utils/src/string.c platform/platform_linux.c platform/platform_mac.c platform/terminal.c
 HDRS    := $(wildcard core/*/include/*.h platform/*.h server/*.h)
 
 BUILD       := build

@@ -1,10 +1,14 @@
 #include "ssh_client.h"
+#include "arena.h"
+#include "types.h"
 
 #include <libssh/callbacks.h>
 #include <libssh/libssh.h>
 #include <platform/platform.h>
 
 #include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +20,7 @@
 
 struct SshClient {
   ssh_session session;
+  MemArena* arena;
 };
 
 static int verify_knownhost(ssh_session session) {
@@ -169,14 +174,21 @@ static ssh_channel shell_session(ssh_session session) {
   return channel;
 }
 
-SshClient* ssh_client_new(void) {
-  SshClient* client = calloc(1, sizeof(*client));
+SshClient* ssh_client_new(u32 capacity) {
+  MemArena* arena = arena_create(capacity);
+
+  if(arena == NULL) {
+      return NULL;
+  }
+  //SshClient* client = calloc(1, sizeof(*client));
+  SshClient* client = PUSH_STRUCT(arena, SshClient);
 
   if (client == NULL) {
     return NULL;
   }
 
   client->session = ssh_new();
+  client->arena = arena;
 
   if (client->session == NULL) {
     free(client);
@@ -186,7 +198,7 @@ SshClient* ssh_client_new(void) {
   return client;
 }
 
-void ssh_client_free(SshClient* client) {
+void ssh_client_clean_up(SshClient* client) {
   if (client == NULL) {
     return;
   }
@@ -196,7 +208,16 @@ void ssh_client_free(SshClient* client) {
     ssh_free(client->session);
   }
 
-  free(client);
+  arena_destroy(client->arena);
+}
+
+bool ssh_client_connected(SshClient* client) {
+    int rc;
+    rc = ssh_connect(client->session);
+    if(rc == SSH_OK) {
+        return TRUE;
+    }
+    return FALSE;
 }
 
 bool ssh_client_connect(SshClient* client, const char* host, const char* user) {
@@ -211,10 +232,10 @@ bool ssh_client_connect(SshClient* client, const char* host, const char* user) {
 
   if (rc != SSH_OK) {
     fprintf(stderr, "Error connecting to localhost: %s\n", ssh_get_error(client->session));
-    return false;
+    return FALSE;
   }
 
-  return true;
+  return TRUE;
 }
 
 bool ssh_client_verify_host(SshClient* client) { return verify_knownhost(client->session) == 0; }
@@ -325,14 +346,17 @@ cleanup:
   return rc;
 }
 
-bool ssh_client_run_command(SshClient* client, const char* command) {
+String8 ssh_client_run_command(SshClient* client, const char* command) {
     ssh_channel channel = NULL;
     int rc;
     int bytes_count = 0;
+    String8 result = {0};
+    const size_t chunk = 256;
+    u8 buffer[chunk];
 
     channel = ssh_channel_new(client->session);
     if (channel == NULL) {
-        return false;
+        return result;
     }
 
     rc = ssh_channel_open_session(channel);
@@ -345,13 +369,18 @@ bool ssh_client_run_command(SshClient* client, const char* command) {
         goto cleanup;
     }
 
-    u8 buffer[256];
+    u64 old_pos = ARENA_SAVE_POS(client->arena);
+    u64 total_bytes = 0;
 
     while ((bytes_count = ssh_channel_read(channel, buffer, sizeof(buffer), 0)) > 0) {
-        if (fwrite(buffer, 1, bytes_count, stdout) != (size_t)bytes_count) {
+        u8* iter = PUSH_ARRAY(client->arena, u8, bytes_count);
+        if (!iter) {
             rc = SSH_ERROR;
             goto cleanup;
         }
+        memcpy(iter, buffer, bytes_count);
+        total_bytes += (u64)bytes_count;
+        //if (fwrite(buffer, 1, bytes_count, stdout) != (size_t)bytes_count) {
     }
 
     if (bytes_count < 0) {
@@ -359,14 +388,21 @@ bool ssh_client_run_command(SshClient* client, const char* command) {
         goto cleanup;
     }
 
-    fflush(stdout);
+    result.data = (u8 *)client->arena + ARENA_BASE_POS + old_pos;
+    result.size = total_bytes;
+
     rc = SSH_OK;
 
 cleanup:
     ssh_channel_close(channel);
     ssh_channel_free(channel);
 
-    return rc == SSH_OK;
+    if (rc != SSH_OK) {
+        ARENA_RESTORE(client->arena, old_pos);
+        result = (String8){0};
+    }
+
+    return result;
 }
 
 bool ssh_client_show_remote_processes(SshClient* client) {

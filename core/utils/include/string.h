@@ -141,11 +141,18 @@ static inline String8 str8_find_header(String8 headers, String8 name) {
   return (String8){0};
 }
 
-static inline b8 str8_is_empty(String8* s) {
+static inline b8 str8_ptr_is_empty(String8* s) {
   if (!s) {
     return FALSE;
   }
   if (s->size == 0) {
+    return TRUE;
+  }
+  return FALSE;
+}
+
+static inline b8 str8_is_empty(String8 s) {
+  if (s.size == 0) {
     return TRUE;
   }
   return FALSE;
