@@ -1,27 +1,18 @@
 #include "ssh_client.h"
 #include "arena.h"
+#include "string.h"
 #include "types.h"
-
-#include <libssh/callbacks.h>
-#include <libssh/libssh.h>
-#include <platform/platform.h>
-
-#include <errno.h>
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include <_string.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/select.h>
-#include <sys/time.h>
-#include <unistd.h>
 
-struct SshClient {
-  ssh_session session;
-  MemArena* arena;
-};
+static _Thread_local MemArena* _SCRATCH = NULL;
+
+static MemArena* scratch_get(void) {
+  if (!_SCRATCH) {
+    _SCRATCH = arena_create(MByte(1));
+  }
+  return _SCRATCH;
+}
 
 static int verify_knownhost(ssh_session session) {
   enum ssh_known_hosts_e state;
@@ -189,6 +180,9 @@ SshClient* ssh_client_new(u32 capacity) {
 
   client->session = ssh_new();
   client->arena = arena;
+  client->host = "";
+  client->user = "";
+  client->target = "";
 
   if (client->session == NULL) {
     free(client);
@@ -234,6 +228,24 @@ bool ssh_client_connect(SshClient* client, const char* host, const char* user) {
     fprintf(stderr, "Error connecting to localhost: %s\n", ssh_get_error(client->session));
     return FALSE;
   }
+
+  String8 _host = cstr_to_str8(scratch_get(), host);
+  String8 _user = cstr_to_str8(scratch_get(), user);
+
+  u64 size = _host.size + _user.size + 2;
+
+  client->target = PUSH_ARRAY(client->arena, char, size);
+
+  memcpy(client->target, _user.data, client->user.size);
+  client->target[_user.size] = '@';
+
+  memcpy(client->target + _user.size + 1,
+         _host.data,
+         _host.size);
+
+  client->target[size - 1] = '\0';
+  client->host = host;
+  client->user = user;
 
   return TRUE;
 }

@@ -8,7 +8,11 @@
 
 #define MAX_RESPONSE (1024 * 1024)
 
-u64 ALLOWED_CHAT_ID;
+static const char* _TOKEN = "";
+static _Thread_local CURL* _CURL;
+static _Thread_local MemArena* _SCRATCH = NULL;
+static _Atomic bool wake_running;
+static _Atomic int wake_generation;
 
 JsonArray* json_array_new(MemArena* arena, u32 capacity) {
   JsonArray* array = PUSH_STRUCT(arena, JsonArray);
@@ -35,21 +39,18 @@ bool json_array_push(JsonArray* array, struct json_object* item) {
     return TRUE;
 }
 
-static _Thread_local CURL* curl;
-static _Thread_local MemArena* scratch;
-
 CURL* curl_get(void) {
-  if (!curl) {
-    curl = curl_easy_init();
+  if (!_CURL) {
+    _CURL = curl_easy_init();
   }
-  return curl;
+  return _CURL;
 }
 
 static MemArena* scratch_get(void) {
-  if (!scratch) {
-    scratch = arena_create(MByte(1));
+  if (!_SCRATCH) {
+    _SCRATCH = arena_create(MByte(1));
   }
-  return scratch;
+  return _SCRATCH;
 }
 
 static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdata) {
@@ -74,7 +75,7 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
   return bytes;
 }
 
-struct json_object* api_call(const char* method, const char* params, int post) {
+struct json_object* api_call(TelegeramBot* bot, const char* method, const char* params, int post) {
   CURL* handle = curl_get();
   MemArena* arena = scratch_get();
 
@@ -84,7 +85,7 @@ struct json_object* api_call(const char* method, const char* params, int post) {
 
   u64 save = ARENA_SAVE_POS(arena);
 
-  const char* token = getenv("TELEGRAM_BOT_TOKEN");
+  const char* token = _TOKEN;
 
   if (!token) {
     ARENA_RESTORE(arena, save);
@@ -159,12 +160,22 @@ struct json_object* api_call(const char* method, const char* params, int post) {
   return root;
 }
 
-TelegeramBot* telegram_bot_new(MemArena* arena) {
+TelegeramBot* telegram_bot_new(MemArena* arena, const char* TOKEN) {
     TelegeramBot* rv = PUSH_STRUCT(arena, TelegeramBot);
+    ChatConnections* conns = PUSH_STRUCT(arena, ChatConnections);
+    WakeConnection* wake_con = PUSH_STRUCT(arena, WakeConnection);
+    conns->capacity = CHAT_CONNECTIONS_CAPACITY;
+    conns->count = 0;
     rv->ssh_client = NULL;
     rv->ssh_client_connected = FALSE;
+    rv->connections = conns;
+    rv->pc = wake_con;
+    rv->pc->wake_broadcast = "";
+    rv->pc->wake_mac = "";
+    _TOKEN = TOKEN;
     return rv;
 }
+
 void telegram_bot_clean_up(TelegeramBot* bot) {
     telegram_disconnect_ssh_client(bot);
 }
@@ -196,7 +207,20 @@ void telegram_disconnect_ssh_client(TelegeramBot* bot) {
     bot->ssh_client_connected = FALSE;
 }
 
-static void send_message(long long chat_id, const char* message) {
+void telegram_connect_chat(TelegeramBot* bot, i64 chat_id){
+    if(bot->connections->count < bot->connections->capacity) {
+     bot->connections->ids[bot->connections->count++] = chat_id;
+    } else {
+    printf("No more allowed chat ID \n");
+    }
+}
+
+void telegram_connect_pc_wake_lan(TelegeramBot* bot, const char* broadcast, const char* mac){
+     bot->pc->wake_broadcast = broadcast;
+     bot->pc->wake_mac = mac;
+}
+
+static void send_message(TelegeramBot* bot, long long chat_id, const char* message) {
   CURL* handle = curl_get();
   MemArena* arena = scratch_get();
 
@@ -233,7 +257,7 @@ static void send_message(long long chat_id, const char* message) {
     return;
   }
 
-  struct json_object* response = api_call("sendMessage", (const char*)params.data, 1);
+  struct json_object* response = api_call(bot, "sendMessage", (const char*)params.data, 1);
 
   if (response) {
     json_object_put(response);
@@ -276,7 +300,13 @@ static bool check_valid_massage(struct json_object* message, TelegramMessage* ou
   return true;
 }
 
-static void handle_message(struct json_object* message) {
+
+void make_target_user_and_host(char* buffer, u64 capacity,
+                               const char* host, const char* user) {
+    snprintf(buffer, capacity, "%s@%s", user, host);
+}
+
+static void handle_message(TelegeramBot* bot, struct json_object* message) {
   TelegramMessage msg;
 
   if (!check_valid_massage(message, &msg)) {
@@ -284,22 +314,28 @@ static void handle_message(struct json_object* message) {
   }
 
   // Never execute commands from unauthorized users.
-  if (msg.chat_id != (i64)ALLOWED_CHAT_ID) {
-    fprintf(stderr, "Unauthorized access attempt\n");
-    return;
+  i32 find = 0;
+  for(; find < bot->connections->count; ++find) {
+  if (msg.chat_id == (i64)bot->connections->ids[find]) {
+    break;
+  }
+  }
+  if(find == bot->connections->count) {
+      fprintf(stderr, "Unauthorized access attempt\n");
+      return;
   }
 
   i64 chat_id = msg.chat_id;
   const char* command = json_object_get_string(msg.text);
 
   if (command_is(command, "/start")) {
-    send_message(chat_id,
+    send_message(bot, chat_id,
                  "Hello! Your Raspberry Pi bot is running.\n"
                  "Use /help to see available commands.");
   }
 
   else if (command_is(command, "/help")) {
-    send_message(chat_id,
+    send_message(bot, chat_id,
                  "Available commands:\n"
                  "/start - Start the bot\n"
                  "/help - Show commands\n"
@@ -314,7 +350,7 @@ static void handle_message(struct json_object* message) {
   }
 
   else if (command_is(command, "/ping")) {
-    send_message(chat_id, "Pong! Raspberry Pi is online.");
+    send_message(bot, chat_id, "Pong! Raspberry Pi is online.");
   }
 
   else if (command_is(command, "/id")) {
@@ -328,99 +364,100 @@ static void handle_message(struct json_object* message) {
     String8 text = str8_pushf(arena, "Chat ID: %lld", (long long)chat_id);
 
     if (text.data) {
-      send_message(chat_id, (const char*)text.data);
+      send_message(bot, chat_id, (const char*)text.data);
     }
 
     ARENA_RESTORE(arena, save);
   }
 
-//   else if (command_is(command, "/connect")) {
-//     if (ssh_client_connected(&ssh)) {
-//       send_message(chat_id, "Already connected. Use /disconnect first.");
-//     } else if (atomic_load(&wake_running)) {
-//       send_message(chat_id, "Wake-up already in progress. Please wait.");
-//     } else if (tcp_reachable(SSH_TARGET, 22)) {
-//       ssh_session_stop(&ssh);
-//       ssh_chat_id = chat_id;
-//       send_message(chat_id, "Connecting to the PC...");
-//
-//       if (!ssh_session_start(&ssh, SSH_TARGET, ssh_on_output, ssh_on_exit, NULL)) {
-//         send_message(chat_id, "Could not start the SSH session.");
-//       }
-//     } else {
-//       ssh_session_stop(&ssh);
-//       ssh_chat_id = chat_id;
-//
-//       if (!wake_on_lan(WAKE_MAC, WAKE_BROADCAST)) {
-//         send_message(chat_id, "PC is unreachable and the wake packet could not be sent.");
-//       } else {
-//         atomic_store(&wake_running, true);
-//
-//         pthread_t thread;
-//
-//         if (pthread_create(&thread, NULL, wake_connect_thread, (void*)(intptr_t)chat_id) == 0) {
-//           pthread_detach(thread);
-//           send_message(chat_id, "PC looks asleep. Wake-on-LAN sent, retrying for ~60s...");
-//         } else {
-//           atomic_store(&wake_running, false);
-//           send_message(chat_id, "Could not start the wake-up retry thread.");
-//         }
-//       }
-//     }
-//   }
+  else if (command_is(command, "/connect")) {
+    if (ssh_client_connected(bot->ssh_client)) {
+      send_message(bot, chat_id, "Already connected. Use /disconnect first.");
+    } else if (atomic_load(&wake_running)) {
+      send_message(bot, chat_id, "Wake-up already in progress. Please wait.");
+    } else if (tcp_reachable(bot->ssh_client->target, 22)) {
+      //ssh_session_stop(bot->ssh_client);
+      //ssh_chat_id = chat_id;
+      send_message(bot, chat_id, "Connecting to the PC...");
 
-// //   else if (command_is(command, "/disconnect")) {
-// //     atomic_fetch_add(&wake_generation, 1);
-// //     atomic_store(&wake_running, false);
-// //     ssh_session_stop(&ssh);
-// //     send_message(chat_id, "SSH session closed.");
-// //   }
-// //
-//   else if (command_is(command, "/wake")) {
-//     if (tcp_reachable(SSH_TARGET, 22)) {
-//       send_message(chat_id, "PC is already reachable over SSH.");
-//     } else if (wake_on_lan(WAKE_MAC, WAKE_BROADCAST)) {
-//       send_message(chat_id, "Wake-on-LAN packet sent. The PC should wake in ~20-30s.");
-//     } else {
-//       send_message(chat_id, "Could not send the Wake-on-LAN packet.");
-//     }
-//   }
-//
-//   else if (command_is(command, "/sleep")) {
-//     if (atomic_load(&wake_running)) {
-//       send_message(chat_id, "Wake-up is in progress. Please wait.");
-//     } else if (!tcp_reachable(SSH_TARGET, 22)) {
-//       send_message(chat_id, "PC is not reachable. Use /wake first.");
-//     } else {
-//       atomic_fetch_add(&wake_generation, 1);
-//       atomic_store(&wake_running, false);
-//       ssh_session_stop(&ssh);
-//       ssh_chat_id = chat_id;
-//       send_message(chat_id, "Suspending the PC...");
-//
-//       pthread_t thread;
-//
-//       if (pthread_create(&thread, NULL, sleep_thread, (void*)(intptr_t)chat_id) == 0) {
-//         pthread_detach(thread);
-//       } else {
-//         send_message(chat_id, "Could not start the suspend thread.");
-//       }
-//     }
-//   }
-//
-//   else if (ssh_session_connected(&ssh) && command[0] != '/') {
-//     ssh_session_send(&ssh, command);
-//   }
-//
+      if (!ssh_client_connect(bot->ssh_client, bot->ssh_client->host, bot->ssh_client->user)) {
+        send_message(bot, chat_id, "Could not start the SSH session.");
+      }
+    } else {
+      //sh_session_stop(&ssh);
+      //ssh_chat_id = chat_id;
+
+      if (!wake_on_lan(bot->pc->wake_mac, bot->pc->wake_broadcast)) {
+        send_message(bot, chat_id, "PC is unreachable and the wake packet could not be sent.");
+      } else {
+        atomic_store(&wake_running, true);
+
+        pthread_t thread;
+
+        if (pthread_create(&thread, NULL, wake_connect_thread, (void*)(intptr_t)chat_id) == 0) {
+          pthread_detach(thread);
+          send_message(chat_id, "PC looks asleep. Wake-on-LAN sent, retrying for ~60s...");
+        } else {
+          atomic_store(&wake_running, false);
+          send_message(chat_id, "Could not start the wake-up retry thread.");
+        }
+      }
+    }
+  }
+
+   else if (command_is(command, "/disconnect")) {
+     atomic_fetch_add(&wake_generation, 1);
+     atomic_store(&wake_running, false);
+     //ssh_session_stop(&ssh);
+     send_message(chat_id, "SSH session closed.");
+   }
+
+  else if (command_is(command, "/wake")) {
+    if (tcp_reachable(bot->ssh_client, 22)) {
+      send_message(bot, chat_id, "PC is already reachable over SSH.");
+    } else if (wake_on_lan(bot->pc->wake_mac, bot->pc->wake_broadcast)) {
+      send_message(bot, chat_id, "Wake-on-LAN packet sent. The PC should wake in ~20-30s.");
+    } else {
+      send_message(bot, chat_id, "Could not send the Wake-on-LAN packet.");
+    }
+  }
+
+  else if (command_is(command, "/sleep")) {
+    if (atomic_load(&wake_running)) {
+      send_message(bot, chat_id, "Wake-up is in progress. Please wait.");
+    } else if (!tcp_reachable(bot->ssh_client->target, 22)) {
+      send_message(bot, chat_id, "PC is not reachable. Use /wake first.");
+    } else {
+      atomic_fetch_add(&wake_generation, 1);
+      atomic_store(&wake_running, false);
+      //ssh_session_stop(bot->ssh_client);
+      //ssh_chat_id = chat_id;
+      send_message(bot, chat_id, "Suspending the PC...");
+
+      pthread_t thread;
+
+      if (pthread_create(&thread, NULL, sleep_thread, (void*)(intptr_t)chat_id) == 0) {
+        pthread_detach(thread);
+      } else {
+        send_message(bot, chat_id, "Could not start the suspend thread.");
+      }
+    }
+  }
+
+  else if (ssh_session_connected(&ssh) && command[0] != '/') {
+    ssh_session_send(&ssh, command);
+  }
+
   else {
-    send_message(chat_id, "Unknown command. Try /help.");
+    send_message(bot, chat_id, "Unknown command. Try /help.");
   }
 }
 
-int poll_updates(i64* offset) {
+int poll_updates(TelegeramBot* bot, i64* offset) {
     MemArena* arena = scratch_get();
 
     if (!arena) {
+        printf("arena failed \n");
       return -1;
     }
 
@@ -432,14 +469,16 @@ int poll_updates(i64* offset) {
 
     if (!params.data) {
       ARENA_RESTORE(arena, save);
+      printf("data failed \n");
       return -1;
     }
 
-    struct json_object* root = api_call("getUpdates", (const char*)params.data, 0);
+    struct json_object* root = api_call(bot, "getUpdates", (const char*)params.data, 0);
 
     ARENA_RESTORE(arena, save);
 
     if (!root) {
+      printf("root failed \n");
       return -1;
     }
 
@@ -447,6 +486,7 @@ int poll_updates(i64* offset) {
 
     if (!json_object_object_get_ex(root, "result", &updates)) {
       json_object_put(root);
+        printf("result failed \n");
       return -1;
     }
 
@@ -469,7 +509,7 @@ int poll_updates(i64* offset) {
       }
 
       if (json_object_object_get_ex(update, "message", &message)) {
-        handle_message(message);
+        handle_message(bot, message);
       }
     }
 

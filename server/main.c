@@ -18,17 +18,37 @@ static const char* WAKE_BROADCAST;
 static _Atomic bool wake_running;
 static _Atomic int wake_generation;
 //static long long ALLOWED_CHAT_ID;
-static long long ssh_chat_id;
+static i32 ssh_chat_id;
 //static SshSession ssh;
 static _Thread_local CURL* curl;
 static _Thread_local MemArena* scratch;
 
-int main(void) {
+
+int main(int argc, const char* args[]) {
+
     MemArena* bot_arena = arena_create(MByte(10));
 
-    TelegeramBot* bot_bob = telegram_bot_new(bot_arena);
+    if(argc != 3) {
+        printf("Not enought argument !\n");
+        return -1;
+    }
+    TOKEN = args[1];
+    const char* id = args[2];
+    i64 chat_id = (i64)strtoull(id, NULL, 10);
 
-    telegram_connect_ssh_client(bot_bob, "bot.local", "bot");
+    TelegeramBot* bot_bob = telegram_bot_new(bot_arena, TOKEN);
+
+    for(int i = 0; i < argc; ++i) {
+        printf("%s\n", args[i]);
+    }
+
+    printf("%lli\n", chat_id);
+
+    telegram_connect_chat(bot_bob, chat_id);
+    telegram_connect_pc_wake_lan(bot_bob, WAKE_BROADCAST, WAKE_MAC);
+
+    //telegram_connect_ssh_client(bot_bob, "192.168.0.157", "sb");
+
 
 
 
@@ -44,11 +64,10 @@ int main(void) {
 // clean_up:
 //   ssh_client_free(client);
 //
-TOKEN = getenv("TELEGRAM_BOT_TOKEN");
 
-const char* chat_id = getenv("ALLOWED_CHAT_ID");
+//const char* chat_id = "6327152454";
 
-if (!TOKEN || !chat_id) {
+if (!TOKEN /*|| !chat_id*/) {
   fprintf(stderr, "Missing environment configuration\n");
   return 1;
 }
@@ -72,12 +91,12 @@ if (!WAKE_BROADCAST || !*WAKE_BROADCAST) {
 }
 
 char* end = NULL;
-ALLOWED_CHAT_ID = strtoll(chat_id, &end, 10);
+//ALLOWED_CHAT_ID = strtoll(chat_id, &end, 10);
 
-if (!*chat_id || !end || *end != '\0') {
-  fprintf(stderr, "Invalid ALLOWED_CHAT_ID\n");
-  return 1;
-}
+//if (!*chat_id || !end || *end != '\0') {
+//  fprintf(stderr, "Invalid ALLOWED_CHAT_ID\n");
+//  return 1;
+//}
 
 // ssh_session_init(&ssh);
 
@@ -91,7 +110,7 @@ if (!curl_get()) {
 }
 
 // Remove any previous webhook so long polling works.
-struct json_object* webhook = api_call("deleteWebhook", "drop_pending_updates=false", 1);
+struct json_object* webhook = api_call(bot_bob, "deleteWebhook", "drop_pending_updates=false", 1);
 
 if (webhook) {
   json_object_put(webhook);
@@ -103,7 +122,7 @@ fflush(stdout);
 i64 offset = 0;
 
 while (1) {
-  if (poll_updates(&offset) != 0) {
+  if (poll_updates(bot_bob, &offset) != 0) {
     fprintf(stderr, "Polling failed; retrying in 5 seconds\n");
     sleep(5);
   }
