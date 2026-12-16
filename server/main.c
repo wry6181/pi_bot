@@ -17,13 +17,17 @@ static const char* WAKE_MAC;
 static const char* WAKE_BROADCAST;
 
 int main(int argc, const char* args[]) {
+
+    const char* id;
+
     if (argc != 3) {
         fprintf(stderr, "Usage: %s <bot_token> <chat_id>\n", args[0]);
-        return 1;
+        TOKEN = getenv("TELEGRAM_BOT_TOKEN");
+        id = getenv("ALLOWED_CHAT_ID");
+    } else {
+        TOKEN = args[1];
+        id = args[2];
     }
-
-    TOKEN = args[1];
-    const char* id = args[2];
 
     if (!TOKEN || !*TOKEN || !id || !*id) {
         fprintf(stderr, "Missing configuration\n");
