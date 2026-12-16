@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "bot.h"
 #include "arena.h"
 #include "json-c/json_object_iterator.h"

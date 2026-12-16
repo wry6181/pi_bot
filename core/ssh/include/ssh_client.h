@@ -3,7 +3,6 @@
 #include "types.h"
 #include "arena.h"
 
-#include <libssh/callbacks.h>
 #include <libssh/libssh.h>
 #include <platform/platform.h>
 

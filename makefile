@@ -19,6 +19,12 @@ LDLIBS  := $(shell pkg-config --libs $(PKGS)) $(JSONC_LIBS) -pthread -lutil
 ifneq ($(wildcard $(LIBSSH_DIR)/lib/libssh.a),)
 CFLAGS += -I$(LIBSSH_DIR)/include
 LDLIBS += $(LIBSSH_DIR)/lib/libssh.a $(shell pkg-config --libs openssl 2>/dev/null || echo -lcrypto)
+else ifneq ($(shell pkg-config --exists libssh && echo yes),)
+CFLAGS += $(shell pkg-config --cflags libssh)
+LDLIBS += $(shell pkg-config --libs libssh)
+else
+CFLAGS += $(shell pkg-config --cflags libssh 2>/dev/null)
+LDLIBS += -lssh
 endif
 
 TARGET  := telegram-bot
