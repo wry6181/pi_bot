@@ -2,100 +2,49 @@
 #include "arena.h"
 #include "string.h"
 #include "types.h"
-#include <_string.h>
 #include <string.h>
 
-static _Thread_local MemArena* _SCRATCH = NULL;
+static char* arena_strdup_cstr(MemArena* arena, const char* text) {
+  u64 length = strlen(text);
+  char* copy = PUSH_ARRAY(arena, char, length + 1);
 
-static MemArena* scratch_get(void) {
-  if (!_SCRATCH) {
-    _SCRATCH = arena_create(MByte(1));
+  if (!copy) {
+    return NULL;
   }
-  return _SCRATCH;
+
+  memcpy(copy, text, length);
+  copy[length] = '\0';
+  return copy;
 }
 
 static int verify_knownhost(ssh_session session) {
   enum ssh_known_hosts_e state;
-  unsigned char* hash = NULL;
-  ssh_key srv_pubkey = NULL;
-  size_t hlen;
-  char buf[10];
-  char* p = NULL;
-  int cmp;
   int rc;
-
-  rc = ssh_get_server_publickey(session, &srv_pubkey);
-  if (rc < 0) {
-    return -1;
-  }
-
-  rc = ssh_get_publickey_hash(srv_pubkey, SSH_PUBLICKEY_HASH_SHA256, &hash, &hlen);
-  ssh_key_free(srv_pubkey);
-  if (rc < 0) {
-    return -1;
-  }
 
   state = ssh_session_is_known_server(session);
   switch (state) {
   case SSH_KNOWN_HOSTS_OK:
-    /* OK */
-
-    break;
+    return 0;
   case SSH_KNOWN_HOSTS_CHANGED:
-    fprintf(stderr, "Host key for server changed: it is now:\n");
-    ssh_print_hash(SSH_PUBLICKEY_HASH_SHA256, hash, hlen);
-    fprintf(stderr, "For security reasons, connection will be stopped\n");
-    ssh_clean_pubkey_hash(&hash);
-
+    fprintf(stderr, "Host key for server changed; connection stopped\n");
     return -1;
   case SSH_KNOWN_HOSTS_OTHER:
-    fprintf(stderr,
-            "The host key for this server was not found but an other"
-            "type of key exists.\n");
-    fprintf(stderr,
-            "An attacker might change the default server key to"
-            "confuse your client into thinking the key does not exist\n");
-    ssh_clean_pubkey_hash(&hash);
-
+    fprintf(stderr, "Host key type differs from known_hosts; connection stopped\n");
     return -1;
   case SSH_KNOWN_HOSTS_NOT_FOUND:
-    fprintf(stderr, "Could not find known host file.\n");
-    fprintf(stderr,
-            "If you accept the host key here, the file will be"
-            "automatically created.\n");
-
-    /* FALL THROUGH to SSH_SERVER_NOT_KNOWN behavior */
-
   case SSH_KNOWN_HOSTS_UNKNOWN:
-    fprintf(stderr, "The server is unknown. Do you trust the host key?\n");
-    fprintf(stderr, "Public key hash: ");
-    ssh_print_hash(SSH_PUBLICKEY_HASH_SHA256, hash, hlen);
-    ssh_clean_pubkey_hash(&hash);
-    p = fgets(buf, sizeof(buf), stdin);
-    if (p == NULL) {
-      return -1;
-    }
-
-    cmp = strncasecmp(buf, "yes", 3);
-    if (cmp != 0) {
-      return -1;
-    }
-
     rc = ssh_session_update_known_hosts(session);
     if (rc < 0) {
-      fprintf(stderr, "Error %s\n", strerror(errno));
+      fprintf(stderr, "Could not update known hosts: %s\n", ssh_get_error(session));
       return -1;
     }
-
-    break;
+    return 0;
   case SSH_KNOWN_HOSTS_ERROR:
-    fprintf(stderr, "Error %s", ssh_get_error(session));
-    ssh_clean_pubkey_hash(&hash);
+    fprintf(stderr, "Known hosts error: %s\n", ssh_get_error(session));
     return -1;
   }
 
-  ssh_clean_pubkey_hash(&hash);
-  return 0;
+  return -1;
 }
 
 static int show_remote_processes(ssh_session session) {
@@ -175,17 +124,18 @@ SshClient* ssh_client_new(u32 capacity) {
   SshClient* client = PUSH_STRUCT(arena, SshClient);
 
   if (client == NULL) {
+    arena_destroy(arena);
     return NULL;
   }
 
   client->session = ssh_new();
   client->arena = arena;
-  client->host = "";
-  client->user = "";
-  client->target = "";
+  client->host = NULL;
+  client->user = NULL;
+  client->target = NULL;
 
   if (client->session == NULL) {
-    free(client);
+    arena_destroy(arena);
     return NULL;
   }
 
@@ -198,77 +148,148 @@ void ssh_client_clean_up(SshClient* client) {
   }
 
   if (client->session != NULL) {
-    ssh_disconnect(client->session);
+    if (ssh_is_connected(client->session)) {
+      ssh_disconnect(client->session);
+    }
     ssh_free(client->session);
+    client->session = NULL;
   }
 
   arena_destroy(client->arena);
+  client->arena = NULL;
 }
 
-bool ssh_client_connected(SshClient* client) {
-    int rc;
-    rc = ssh_connect(client->session);
-    if(rc == SSH_OK) {
-        return TRUE;
-    }
-    return FALSE;
+void ssh_client_set_config(SshClient* client, const char* host, const char* user) {
+  if (client == NULL || client->arena == NULL) {
+    return;
+  }
+
+  if (host == NULL) {
+    host = "";
+  }
+  if (user == NULL) {
+    user = "";
+  }
+
+  char* host_copy = arena_strdup_cstr(client->arena, host);
+  char* user_copy = arena_strdup_cstr(client->arena, user);
+
+  if (host_copy == NULL || user_copy == NULL) {
+    return;
+  }
+
+  u64 size = strlen(user_copy) + strlen(host_copy) + 2;
+  char* target = PUSH_ARRAY(client->arena, char, size);
+
+  if (target == NULL) {
+    return;
+  }
+
+  snprintf(target, size, "%s@%s", user_copy, host_copy);
+
+  client->host = host_copy;
+  client->user = user_copy;
+  client->target = target;
 }
 
 bool ssh_client_connect(SshClient* client, const char* host, const char* user) {
+  if (client == NULL || client->session == NULL) {
+    return FALSE;
+  }
+
+  if (host != NULL && user != NULL &&
+      (client->host == NULL || client->user == NULL || strcmp(client->host, host) != 0 ||
+       strcmp(client->user, user) != 0)) {
+    ssh_client_set_config(client, host, user);
+  }
+
+  if (client->host == NULL || client->user == NULL || client->target == NULL) {
+    return FALSE;
+  }
+
   int verbosity = SSH_LOG_PROTOCOL;
   int rc;
 
-  ssh_options_set(client->session, SSH_OPTIONS_HOST, host);
-  ssh_options_set(client->session, SSH_OPTIONS_USER, user);
+  ssh_options_set(client->session, SSH_OPTIONS_HOST, client->host);
+  ssh_options_set(client->session, SSH_OPTIONS_USER, client->user);
   ssh_options_set(client->session, SSH_OPTIONS_LOG_VERBOSITY, &verbosity);
+
+  if (ssh_is_connected(client->session)) {
+    return TRUE;
+  }
 
   rc = ssh_connect(client->session);
 
   if (rc != SSH_OK) {
-    fprintf(stderr, "Error connecting to localhost: %s\n", ssh_get_error(client->session));
+    fprintf(stderr, "Error connecting to %s: %s\n", client->target,
+            ssh_get_error(client->session));
     return FALSE;
   }
-
-  String8 _host = cstr_to_str8(scratch_get(), host);
-  String8 _user = cstr_to_str8(scratch_get(), user);
-
-  u64 size = _host.size + _user.size + 2;
-
-  client->target = PUSH_ARRAY(client->arena, char, size);
-
-  memcpy(client->target, _user.data, client->user.size);
-  client->target[_user.size] = '@';
-
-  memcpy(client->target + _user.size + 1,
-         _host.data,
-         _host.size);
-
-  client->target[size - 1] = '\0';
-  client->host = host;
-  client->user = user;
 
   return TRUE;
 }
 
-bool ssh_client_verify_host(SshClient* client) { return verify_knownhost(client->session) == 0; }
+void ssh_client_disconnect(SshClient* client) {
+  if (client == NULL || client->session == NULL) {
+    return;
+  }
+
+  if (ssh_is_connected(client->session)) {
+    ssh_disconnect(client->session);
+  }
+}
+
+bool ssh_client_connected(SshClient* client) {
+  if (client == NULL || client->session == NULL) {
+    return FALSE;
+  }
+
+  return ssh_is_connected(client->session) != 0;
+}
+
+bool ssh_client_verify_host(SshClient* client) {
+  if (client == NULL || client->session == NULL) {
+    return FALSE;
+  }
+
+  return verify_knownhost(client->session) == 0;
+}
 
 bool ssh_client_auth_password(SshClient* client) {
   char password[128] = {0};
   int rc;
 
+  if (client == NULL || client->session == NULL) {
+    return FALSE;
+  }
+
   if (ssh_getpass("password: ", password, sizeof(password), 0, 0) != 0) {
     fprintf(stderr, "Could not read the password\n");
-    return false;
+    return FALSE;
   }
 
   rc = ssh_userauth_password(client->session, NULL, password);
 
   if (rc != SSH_AUTH_SUCCESS) {
     fprintf(stderr, "Error authenticating with password: %s\n", ssh_get_error(client->session));
-    return false;
+    return FALSE;
   }
 
-  return true;
+  return TRUE;
+}
+
+bool ssh_client_auth(SshClient* client) {
+  if (client == NULL || client->session == NULL) {
+    return FALSE;
+  }
+
+  int rc = ssh_userauth_publickey_auto(client->session, NULL, "");
+
+  if (rc == SSH_AUTH_SUCCESS) {
+    return TRUE;
+  }
+
+  return ssh_client_auth_password(client);
 }
 
 bool ssh_client_run_shell(SshClient* client) {
@@ -365,6 +386,7 @@ String8 ssh_client_run_command(SshClient* client, const char* command) {
     String8 result = {0};
     const size_t chunk = 256;
     u8 buffer[chunk];
+    u64 old_pos = 0;
 
     channel = ssh_channel_new(client->session);
     if (channel == NULL) {
@@ -381,7 +403,7 @@ String8 ssh_client_run_command(SshClient* client, const char* command) {
         goto cleanup;
     }
 
-    u64 old_pos = ARENA_SAVE_POS(client->arena);
+    old_pos = ARENA_SAVE_POS(client->arena);
     u64 total_bytes = 0;
 
     while ((bytes_count = ssh_channel_read(channel, buffer, sizeof(buffer), 0)) > 0) {

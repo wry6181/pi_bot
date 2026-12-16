@@ -31,9 +31,12 @@ struct SshClient {
 SshClient* ssh_client_new(u32 capacity);
 void ssh_client_clean_up(SshClient* client);
 
+void ssh_client_set_config(SshClient* client, const char* host, const char* user);
 bool ssh_client_connect(SshClient* client, const char* host, const char* user);
+void ssh_client_disconnect(SshClient* client);
 bool ssh_client_connected(SshClient* client);
 bool ssh_client_verify_host(SshClient* client);
+bool ssh_client_auth(SshClient* client);
 bool ssh_client_auth_password(SshClient* client);
 
 bool ssh_client_run_shell(SshClient* client);

@@ -15,90 +15,82 @@ static const char* TOKEN;
 static const char* SSH_TARGET;
 static const char* WAKE_MAC;
 static const char* WAKE_BROADCAST;
-static _Atomic bool wake_running;
-static _Atomic int wake_generation;
-//static long long ALLOWED_CHAT_ID;
-static i32 ssh_chat_id;
-//static SshSession ssh;
-static _Thread_local CURL* curl;
-static _Thread_local MemArena* scratch;
-
 
 int main(int argc, const char* args[]) {
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s <bot_token> <chat_id>\n", args[0]);
+        return 1;
+    }
+
+    TOKEN = args[1];
+    const char* id = args[2];
+
+    if (!TOKEN || !*TOKEN || !id || !*id) {
+        fprintf(stderr, "Missing configuration\n");
+        return 1;
+    }
+
+    char* end = NULL;
+    i64 chat_id = strtoll(id, &end, 10);
+
+    if (!end || *end != '\0') {
+        fprintf(stderr, "Invalid chat ID\n");
+        return 1;
+    }
+
+    SSH_TARGET = getenv("SSH_TARGET");
+
+    if (!SSH_TARGET || !*SSH_TARGET) {
+        SSH_TARGET = DEFAULT_SSH_TARGET;
+    }
+
+    WAKE_MAC = getenv("WAKE_MAC");
+
+    if (!WAKE_MAC || !*WAKE_MAC) {
+        WAKE_MAC = DEFAULT_WAKE_MAC;
+    }
+
+    WAKE_BROADCAST = getenv("WAKE_BROADCAST");
+
+    if (!WAKE_BROADCAST || !*WAKE_BROADCAST) {
+        WAKE_BROADCAST = DEFAULT_WAKE_BROADCAST;
+    }
 
     MemArena* bot_arena = arena_create(MByte(10));
 
-    if(argc != 3) {
-        printf("Not enought argument !\n");
-        return -1;
+    if (!bot_arena) {
+        fprintf(stderr, "Could not create arena\n");
+        return 1;
     }
-    TOKEN = args[1];
-    const char* id = args[2];
-    i64 chat_id = (i64)strtoull(id, NULL, 10);
 
     TelegeramBot* bot_bob = telegram_bot_new(bot_arena, TOKEN);
-
-    for(int i = 0; i < argc; ++i) {
-        printf("%s\n", args[i]);
-    }
-
-    printf("%lli\n", chat_id);
 
     telegram_connect_chat(bot_bob, chat_id);
     telegram_connect_pc_wake_lan(bot_bob, WAKE_BROADCAST, WAKE_MAC);
 
-    //telegram_connect_ssh_client(bot_bob, "192.168.0.157", "sb");
+    const char* at = strchr(SSH_TARGET, '@');
 
+    if (at && at != SSH_TARGET && *(at + 1)) {
+        u64 user_length = (u64)(at - SSH_TARGET);
+        char* ssh_user = PUSH_ARRAY(bot_arena, char, user_length + 1);
 
+        if (!ssh_user) {
+            fprintf(stderr, "Could not allocate SSH user\n");
+            return 1;
+        }
 
+        memcpy(ssh_user, SSH_TARGET, user_length);
+        ssh_user[user_length] = '\0';
+        telegram_connect_ssh_client(bot_bob, at + 1, ssh_user);
+    } else {
+        const char* ssh_user = getenv("USER");
 
-//   String8 result = ssh_client_run_command(client, "ls -l");
-//
-//   printf("%.*s", STR8_FMT(result));
-//
-//   if (str8_is_empty(result)) {
-//     fprintf(stderr, "Error show remote processess: %s\n", ssh_client_error(client));
-//     goto clean_up;
-//   }
-//
-// clean_up:
-//   ssh_client_free(client);
-//
+        if (!ssh_user || !*ssh_user) {
+            ssh_user = "root";
+        }
 
-//const char* chat_id = "6327152454";
-
-if (!TOKEN /*|| !chat_id*/) {
-  fprintf(stderr, "Missing environment configuration\n");
-  return 1;
-}
-
-SSH_TARGET = getenv("SSH_TARGET");
-
-if (!SSH_TARGET || !*SSH_TARGET) {
-  SSH_TARGET = DEFAULT_SSH_TARGET;
-}
-
-WAKE_MAC = getenv("WAKE_MAC");
-
-if (!WAKE_MAC || !*WAKE_MAC) {
-  WAKE_MAC = DEFAULT_WAKE_MAC;
-}
-
-WAKE_BROADCAST = getenv("WAKE_BROADCAST");
-
-if (!WAKE_BROADCAST || !*WAKE_BROADCAST) {
-  WAKE_BROADCAST = DEFAULT_WAKE_BROADCAST;
-}
-
-char* end = NULL;
-//ALLOWED_CHAT_ID = strtoll(chat_id, &end, 10);
-
-//if (!*chat_id || !end || *end != '\0') {
-//  fprintf(stderr, "Invalid ALLOWED_CHAT_ID\n");
-//  return 1;
-//}
-
-// ssh_session_init(&ssh);
+        telegram_connect_ssh_client(bot_bob, SSH_TARGET, ssh_user);
+    }
 
 if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
   return 1;
@@ -130,16 +122,9 @@ while (1) {
 
 //ssh_session_stop(&ssh);
 
-if (scratch) {
-  arena_destroy(scratch);
-}
-
-if (curl) {
-  curl_easy_cleanup(curl);
-}
-
 curl_global_cleanup();
 telegram_bot_clean_up(bot_bob);
+arena_destroy(bot_arena);
 
   return 0;
 }

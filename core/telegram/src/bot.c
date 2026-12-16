@@ -7,12 +7,18 @@
 #include <stdio.h>
 
 #define MAX_RESPONSE (1024 * 1024)
+#define TIME_TEXT_CAP 64
+#define SUSPEND_COMMAND                                                                           \
+  "sid=$(loginctl list-sessions --no-legend | awk '$4==\"seat0\" {print $1; exit}'); "            \
+  "[ -z \"$sid\" ] || loginctl lock-session \"$sid\" || exit 1; "                                 \
+  "sleep 2; sudo -n systemctl suspend"
 
 static const char* _TOKEN = "";
 static _Thread_local CURL* _CURL;
 static _Thread_local MemArena* _SCRATCH = NULL;
 static _Atomic bool wake_running;
 static _Atomic int wake_generation;
+static _Atomic bool connect_running;
 
 JsonArray* json_array_new(MemArena* arena, u32 capacity) {
   JsonArray* array = PUSH_STRUCT(arena, JsonArray);
@@ -76,6 +82,7 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
 }
 
 struct json_object* api_call(TelegeramBot* bot, const char* method, const char* params, int post) {
+  UNUSED(bot);
   CURL* handle = curl_get();
   MemArena* arena = scratch_get();
 
@@ -172,38 +179,55 @@ TelegeramBot* telegram_bot_new(MemArena* arena, const char* TOKEN) {
     rv->pc = wake_con;
     rv->pc->wake_broadcast = "";
     rv->pc->wake_mac = "";
+    rv->ssh_chat_id = 0;
     _TOKEN = TOKEN;
     return rv;
 }
 
 void telegram_bot_clean_up(TelegeramBot* bot) {
-    telegram_disconnect_ssh_client(bot);
+    if (!bot) {
+        return;
+    }
+
+    if (bot->ssh_client) {
+        ssh_client_clean_up(bot->ssh_client);
+        bot->ssh_client = NULL;
+    }
+
+    bot->ssh_client_connected = FALSE;
+    bot->ssh_chat_id = 0;
 }
 
 void telegram_connect_ssh_client(TelegeramBot* bot, const char* host, const char* user) {
-    SshClient* client = ssh_client_new(MByte(32));
-    if (!ssh_client_connect(client, host, user)) {
-        printf("connection failed reasion: connection");
-        return;
-    }
-    if (!ssh_client_verify_host(client)) {
-        printf("connection failed reasion: verify host");
-        return;
-    }
-    if (!ssh_client_auth_password(client)) {
-        printf("connection failed reasion: auth password");
+    if (!bot) {
         return;
     }
 
+    if (bot->ssh_client) {
+        ssh_client_clean_up(bot->ssh_client);
+        bot->ssh_client = NULL;
+    }
+
+    SshClient* client = ssh_client_new(MByte(32));
+    if (!client) {
+        fprintf(stderr, "Could not create SSH client\n");
+        return;
+    }
+
+    ssh_client_set_config(client, host, user);
     bot->ssh_client = client;
-    bot->ssh_client_connected = TRUE;
+    bot->ssh_client_connected = FALSE;
 }
 
 void telegram_disconnect_ssh_client(TelegeramBot* bot) {
-    if(bot->ssh_client_connected == TRUE) {
-        ssh_client_clean_up(bot->ssh_client);
+    if (!bot) {
+        return;
     }
-    bot->ssh_client = NULL;
+
+    if (bot->ssh_client) {
+        ssh_client_disconnect(bot->ssh_client);
+    }
+
     bot->ssh_client_connected = FALSE;
 }
 
@@ -306,6 +330,193 @@ void make_target_user_and_host(char* buffer, u64 capacity,
     snprintf(buffer, capacity, "%s@%s", user, host);
 }
 
+static String8 format_local_time(MemArena* arena, const struct tm* local) {
+  char* buffer = PUSH_ARRAY(arena, char, TIME_TEXT_CAP);
+
+  if (!buffer) {
+    return (String8){0};
+  }
+
+  size_t length = strftime(buffer, TIME_TEXT_CAP, "Local time: %Y-%m-%d %H:%M:%S", local);
+
+  if (length == 0) {
+    return (String8){0};
+  }
+
+  return (String8){(u8*)buffer, (u64)length};
+}
+
+static void thread_state_cleanup(void) {
+  if (_CURL) {
+    curl_easy_cleanup(_CURL);
+    _CURL = NULL;
+  }
+
+  if (_SCRATCH) {
+    arena_destroy(_SCRATCH);
+    _SCRATCH = NULL;
+  }
+}
+
+static bool ssh_connect_bot(TelegeramBot* bot) {
+  if (!bot || !bot->ssh_client) {
+    return FALSE;
+  }
+
+  if (ssh_client_connected(bot->ssh_client)) {
+    bot->ssh_client_connected = TRUE;
+    return TRUE;
+  }
+
+  if (!ssh_client_connect(bot->ssh_client, bot->ssh_client->host, bot->ssh_client->user)) {
+    return FALSE;
+  }
+
+  if (!ssh_client_verify_host(bot->ssh_client)) {
+    ssh_client_disconnect(bot->ssh_client);
+    return FALSE;
+  }
+
+  if (!ssh_client_auth(bot->ssh_client)) {
+    ssh_client_disconnect(bot->ssh_client);
+    return FALSE;
+  }
+
+  bot->ssh_client_connected = TRUE;
+  return TRUE;
+}
+
+static void run_ssh_command(TelegeramBot* bot, i64 chat_id, const char* command) {
+  if (!bot->ssh_client || !ssh_client_connected(bot->ssh_client)) {
+    return;
+  }
+
+  u64 save = ARENA_SAVE_POS(bot->ssh_client->arena);
+  String8 output = ssh_client_run_command(bot->ssh_client, command);
+  MemArena* arena = scratch_get();
+
+  if (arena) {
+    u64 scratch_save = ARENA_SAVE_POS(arena);
+
+    if (!str8_is_empty(output)) {
+      const char* text = str8_to_cstr(arena, output);
+
+      if (text) {
+        send_message(bot, chat_id, text);
+      }
+    }
+
+    ARENA_RESTORE(arena, scratch_save);
+  }
+
+  ARENA_RESTORE(bot->ssh_client->arena, save);
+}
+
+static void* connect_ssh_thread(void* arg) {
+  TelegeramBot* bot = arg;
+  i64 chat_id = bot->ssh_chat_id;
+
+  if (!ssh_connect_bot(bot)) {
+    send_message(bot, chat_id,
+                 "Could not connect to the SSH session. Check the terminal for a password prompt.");
+  } else {
+    send_message(bot, chat_id, "SSH session connected.");
+  }
+
+  atomic_store(&connect_running, FALSE);
+  thread_state_cleanup();
+  return NULL;
+}
+
+static void* wake_connect_thread(void* arg) {
+  TelegeramBot* bot = arg;
+  i64 chat_id = bot->ssh_chat_id;
+  int generation = atomic_load(&wake_generation);
+
+  for (int attempt = 1; attempt <= 12; attempt++) {
+    sleep(5);
+
+    if (atomic_load(&wake_generation) != generation) {
+      break;
+    }
+
+    if (attempt == 3) {
+      wake_on_lan(bot->pc->wake_mac, bot->pc->wake_broadcast);
+    }
+
+    const char* target = bot->ssh_client ? bot->ssh_client->target : NULL;
+
+    if (!target || !*target || !tcp_reachable(target, 22)) {
+      continue;
+    }
+
+    if (!ssh_client_connected(bot->ssh_client)) {
+      send_message(bot, chat_id, "PC is up. Connecting over SSH...");
+
+      if (!ssh_connect_bot(bot)) {
+        send_message(bot, chat_id, "Could not start the SSH session.");
+      } else {
+        send_message(bot, chat_id, "SSH session connected.");
+      }
+    }
+
+    atomic_store(&wake_running, FALSE);
+    thread_state_cleanup();
+    return NULL;
+  }
+
+  if (atomic_load(&wake_generation) == generation) {
+    send_message(bot, chat_id, "PC did not wake up (Wake-on-LAN timeout).");
+  }
+
+  atomic_store(&wake_running, FALSE);
+  thread_state_cleanup();
+  return NULL;
+}
+
+static void* sleep_thread(void* arg) {
+  TelegeramBot* bot = arg;
+  i64 chat_id = bot->ssh_chat_id;
+
+  if (!bot->ssh_client || !ssh_client_connected(bot->ssh_client)) {
+    send_message(bot, chat_id, "Suspend failed: SSH is not connected.");
+    thread_state_cleanup();
+    return NULL;
+  }
+
+  u64 save = ARENA_SAVE_POS(bot->ssh_client->arena);
+  String8 output = ssh_client_run_command(bot->ssh_client, SUSPEND_COMMAND);
+
+  if (!str8_is_empty(output)) {
+    MemArena* arena = scratch_get();
+
+    if (arena) {
+      u64 scratch_save = ARENA_SAVE_POS(arena);
+      const char* text = str8_to_cstr(arena, output);
+
+      if (text) {
+        send_message(bot, chat_id, text);
+      }
+
+      ARENA_RESTORE(arena, scratch_save);
+    }
+  } else {
+    const char* error = ssh_client_error(bot->ssh_client);
+
+    if (error && *error) {
+      send_message(bot, chat_id, error);
+    } else {
+      send_message(bot, chat_id, "PC is suspending.");
+    }
+  }
+
+  ARENA_RESTORE(bot->ssh_client->arena, save);
+  ssh_client_disconnect(bot->ssh_client);
+  bot->ssh_client_connected = FALSE;
+  thread_state_cleanup();
+  return NULL;
+}
+
 static void handle_message(TelegeramBot* bot, struct json_object* message) {
   TelegramMessage msg;
 
@@ -314,19 +525,23 @@ static void handle_message(TelegeramBot* bot, struct json_object* message) {
   }
 
   // Never execute commands from unauthorized users.
-  i32 find = 0;
+  u32 find = 0;
   for(; find < bot->connections->count; ++find) {
-  if (msg.chat_id == (i64)bot->connections->ids[find]) {
-    break;
-  }
+    if (msg.chat_id == (i64)bot->connections->ids[find]) {
+      break;
+    }
   }
   if(find == bot->connections->count) {
-      fprintf(stderr, "Unauthorized access attempt\n");
-      return;
+    fprintf(stderr, "Unauthorized access attempt\n");
+    return;
   }
 
   i64 chat_id = msg.chat_id;
   const char* command = json_object_get_string(msg.text);
+
+  if (!command) {
+    return;
+  }
 
   if (command_is(command, "/start")) {
     send_message(bot, chat_id,
@@ -353,6 +568,28 @@ static void handle_message(TelegeramBot* bot, struct json_object* message) {
     send_message(bot, chat_id, "Pong! Raspberry Pi is online.");
   }
 
+  else if (command_is(command, "/time")) {
+    time_t now = time(NULL);
+    struct tm local;
+
+    localtime_r(&now, &local);
+
+    MemArena* arena = scratch_get();
+
+    if (!arena) {
+      return;
+    }
+
+    u64 save = ARENA_SAVE_POS(arena);
+    String8 text = format_local_time(arena, &local);
+
+    if (text.data) {
+      send_message(bot, chat_id, (const char*)text.data);
+    }
+
+    ARENA_RESTORE(arena, save);
+  }
+
   else if (command_is(command, "/id")) {
     MemArena* arena = scratch_get();
 
@@ -371,49 +608,63 @@ static void handle_message(TelegeramBot* bot, struct json_object* message) {
   }
 
   else if (command_is(command, "/connect")) {
-    if (ssh_client_connected(bot->ssh_client)) {
+    if (!bot->ssh_client) {
+      send_message(bot, chat_id, "SSH client is not configured.");
+    } else if (ssh_client_connected(bot->ssh_client)) {
       send_message(bot, chat_id, "Already connected. Use /disconnect first.");
+    } else if (atomic_load(&connect_running)) {
+      send_message(bot, chat_id, "Connection already in progress. Please wait.");
     } else if (atomic_load(&wake_running)) {
       send_message(bot, chat_id, "Wake-up already in progress. Please wait.");
-    } else if (tcp_reachable(bot->ssh_client->target, 22)) {
-      //ssh_session_stop(bot->ssh_client);
-      //ssh_chat_id = chat_id;
+    } else if (bot->ssh_client->target && *bot->ssh_client->target &&
+               tcp_reachable(bot->ssh_client->target, 22)) {
+      bot->ssh_chat_id = chat_id;
       send_message(bot, chat_id, "Connecting to the PC...");
+      atomic_store(&connect_running, TRUE);
 
-      if (!ssh_client_connect(bot->ssh_client, bot->ssh_client->host, bot->ssh_client->user)) {
-        send_message(bot, chat_id, "Could not start the SSH session.");
+      pthread_t thread;
+
+      if (pthread_create(&thread, NULL, connect_ssh_thread, bot) == 0) {
+        pthread_detach(thread);
+      } else {
+        atomic_store(&connect_running, FALSE);
+        send_message(bot, chat_id, "Could not start the connection thread.");
       }
     } else {
-      //sh_session_stop(&ssh);
-      //ssh_chat_id = chat_id;
+      bot->ssh_chat_id = chat_id;
 
       if (!wake_on_lan(bot->pc->wake_mac, bot->pc->wake_broadcast)) {
         send_message(bot, chat_id, "PC is unreachable and the wake packet could not be sent.");
       } else {
-        atomic_store(&wake_running, true);
+        atomic_store(&wake_running, TRUE);
 
         pthread_t thread;
 
-        if (pthread_create(&thread, NULL, wake_connect_thread, (void*)(intptr_t)chat_id) == 0) {
+        if (pthread_create(&thread, NULL, wake_connect_thread, bot) == 0) {
           pthread_detach(thread);
-          send_message(chat_id, "PC looks asleep. Wake-on-LAN sent, retrying for ~60s...");
+          send_message(bot, chat_id, "PC looks asleep. Wake-on-LAN sent, retrying for ~60s...");
         } else {
-          atomic_store(&wake_running, false);
-          send_message(chat_id, "Could not start the wake-up retry thread.");
+          atomic_store(&wake_running, FALSE);
+          send_message(bot, chat_id, "Could not start the wake-up retry thread.");
         }
       }
     }
   }
 
-   else if (command_is(command, "/disconnect")) {
-     atomic_fetch_add(&wake_generation, 1);
-     atomic_store(&wake_running, false);
-     //ssh_session_stop(&ssh);
-     send_message(chat_id, "SSH session closed.");
-   }
+  else if (command_is(command, "/disconnect")) {
+    atomic_fetch_add(&wake_generation, 1);
+    atomic_store(&wake_running, FALSE);
+    telegram_disconnect_ssh_client(bot);
+    bot->ssh_chat_id = 0;
+    send_message(bot, chat_id, "SSH session closed.");
+  }
 
   else if (command_is(command, "/wake")) {
-    if (tcp_reachable(bot->ssh_client, 22)) {
+    const char* target = bot->ssh_client ? bot->ssh_client->target : NULL;
+
+    if (!target || !*target) {
+      send_message(bot, chat_id, "SSH client is not configured.");
+    } else if (tcp_reachable(target, 22)) {
       send_message(bot, chat_id, "PC is already reachable over SSH.");
     } else if (wake_on_lan(bot->pc->wake_mac, bot->pc->wake_broadcast)) {
       send_message(bot, chat_id, "Wake-on-LAN packet sent. The PC should wake in ~20-30s.");
@@ -423,20 +674,23 @@ static void handle_message(TelegeramBot* bot, struct json_object* message) {
   }
 
   else if (command_is(command, "/sleep")) {
-    if (atomic_load(&wake_running)) {
-      send_message(bot, chat_id, "Wake-up is in progress. Please wait.");
-    } else if (!tcp_reachable(bot->ssh_client->target, 22)) {
+    const char* target = bot->ssh_client ? bot->ssh_client->target : NULL;
+
+    if (atomic_load(&wake_running) || atomic_load(&connect_running)) {
+      send_message(bot, chat_id, "A connection operation is in progress. Please wait.");
+    } else if (!target || !*target || !tcp_reachable(target, 22)) {
       send_message(bot, chat_id, "PC is not reachable. Use /wake first.");
+    } else if (!bot->ssh_client || !ssh_client_connected(bot->ssh_client)) {
+      send_message(bot, chat_id, "SSH is not connected. Use /connect first.");
     } else {
       atomic_fetch_add(&wake_generation, 1);
-      atomic_store(&wake_running, false);
-      //ssh_session_stop(bot->ssh_client);
-      //ssh_chat_id = chat_id;
+      atomic_store(&wake_running, FALSE);
+      bot->ssh_chat_id = chat_id;
       send_message(bot, chat_id, "Suspending the PC...");
 
       pthread_t thread;
 
-      if (pthread_create(&thread, NULL, sleep_thread, (void*)(intptr_t)chat_id) == 0) {
+      if (pthread_create(&thread, NULL, sleep_thread, bot) == 0) {
         pthread_detach(thread);
       } else {
         send_message(bot, chat_id, "Could not start the suspend thread.");
@@ -444,8 +698,8 @@ static void handle_message(TelegeramBot* bot, struct json_object* message) {
     }
   }
 
-  else if (ssh_session_connected(&ssh) && command[0] != '/') {
-    ssh_session_send(&ssh, command);
+  else if (bot->ssh_client && ssh_client_connected(bot->ssh_client) && command[0] != '/') {
+    run_ssh_command(bot, chat_id, command);
   }
 
   else {

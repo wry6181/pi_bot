@@ -54,9 +54,10 @@ struct WakeConnection {
 typedef struct TelegeramBot TelegeramBot;
 struct TelegeramBot {
   bool ssh_client_connected;
-	SshClient* ssh_client;
-	ChatConnections* connections;
-	WakeConnection* pc;
+  SshClient* ssh_client;
+  ChatConnections* connections;
+  WakeConnection* pc;
+  i64 ssh_chat_id;
 };
 
 TelegeramBot* telegram_bot_new(MemArena* arena, const char* TOKEN);
