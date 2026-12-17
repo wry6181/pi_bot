@@ -4,6 +4,11 @@
 #include "types.h"
 #include <string.h>
 
+#define SSH_KEY_DIR "/var/lib/telegram-bot/.ssh"
+#define SSH_KEY_PATH SSH_KEY_DIR "/id_ed25519"
+#define SSH_RSA_KEY_PATH SSH_KEY_DIR "/id_rsa"
+#define SSH_KNOWN_HOSTS_PATH SSH_KEY_DIR "/known_hosts"
+
 static char* arena_strdup_cstr(MemArena* arena, const char* text) {
   u64 length = strlen(text);
   char* copy = PUSH_ARRAY(arena, char, length + 1);
@@ -207,12 +212,16 @@ bool ssh_client_connect(SshClient* client, const char* host, const char* user) {
     return FALSE;
   }
 
-  int verbosity = SSH_LOG_PROTOCOL;
+  int verbosity = SSH_LOG_NOLOG;
   int rc;
 
   ssh_options_set(client->session, SSH_OPTIONS_HOST, client->host);
   ssh_options_set(client->session, SSH_OPTIONS_USER, client->user);
   ssh_options_set(client->session, SSH_OPTIONS_LOG_VERBOSITY, &verbosity);
+
+  if (access(SSH_KNOWN_HOSTS_PATH, R_OK) == 0 || access(SSH_KEY_DIR, W_OK) == 0) {
+    ssh_options_set(client->session, SSH_OPTIONS_KNOWNHOSTS, SSH_KNOWN_HOSTS_PATH);
+  }
 
   if (ssh_is_connected(client->session)) {
     return TRUE;
@@ -278,15 +287,41 @@ bool ssh_client_auth_password(SshClient* client) {
   return TRUE;
 }
 
+static bool ssh_client_auth_key_file(SshClient* client, const char* path) {
+  if (access(path, R_OK) != 0) {
+    return FALSE;
+  }
+
+  ssh_key key = NULL;
+  int rc = ssh_pki_import_privkey_file(path, "", NULL, NULL, &key);
+
+  if (rc != SSH_OK) {
+    return FALSE;
+  }
+
+  rc = ssh_userauth_publickey(client->session, NULL, key);
+  ssh_key_free(key);
+  return rc == SSH_AUTH_SUCCESS;
+}
+
 bool ssh_client_auth(SshClient* client) {
   if (client == NULL || client->session == NULL) {
     return FALSE;
+  }
+
+  if (ssh_client_auth_key_file(client, SSH_KEY_PATH) ||
+      ssh_client_auth_key_file(client, SSH_RSA_KEY_PATH)) {
+    return TRUE;
   }
 
   int rc = ssh_userauth_publickey_auto(client->session, NULL, "");
 
   if (rc == SSH_AUTH_SUCCESS) {
     return TRUE;
+  }
+
+  if (!isatty(STDIN_FILENO)) {
+    return FALSE;
   }
 
   return ssh_client_auth_password(client);
